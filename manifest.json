@@ -1,0 +1,38 @@
+{
+  "manifest_version": 3,
+  "name": "Lecture Scribe",
+  "version": "1.1",
+  "description": "Lecture ki video 2x speed par record karke Urdu/English transcript, notes aur quiz banata hai (Groq Whisper).",
+  "permissions": [
+    "tabCapture",
+    "offscreen",
+    "storage",
+    "unlimitedStorage",
+    "activeTab",
+    "scripting"
+  ],
+  "host_permissions": [
+    "https://api.groq.com/*",
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Lecture Scribe",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png"
+    }
+  },
+  "minimum_chrome_version": "116",
+  "author": "Hassan Asghar"
+}
