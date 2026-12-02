@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Lecture Scribe",
-  "version": "1.1",
-  "description": "Lecture ki video 2x speed par record karke Urdu/English transcript, notes aur quiz banata hai (Groq Whisper).",
+  "version": "1.2",
+  "description": "Lecture ki video tez speed (1.5x) par record karke Urdu/English transcript, notes aur quiz banata hai (Groq Whisper).",
   "permissions": [
     "tabCapture",
     "offscreen",

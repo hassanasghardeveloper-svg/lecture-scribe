@@ -393,35 +393,69 @@ const SYS = "Tum ek madadgar student ho. Urdu/Hindi class ke transcript se notes
   "Jawab sirf Roman Urdu mein (English script), saaf headings aur bullet points. " +
   "Sirf wohi likho jo transcript mein hai, apni taraf se kuch mat jodo. Timestamps [mm:ss] saath rakho jahan important baat ho.";
 
-async function chat(keys, start, system, user, sid) {
-  for (let i = 0; i < 30; i++) {
+// Groq free tier (gpt-oss-120b): ~8K tokens/MINUTE aur ~200K tokens/DIN. Groq har request ko
+// "input + max_completion_tokens" gin kar limit lagata hai — is liye jawab ki hadd hamesha bhejo,
+// warna har request limit se bari ginti hai aur 429 ka chakkar khatam nahi hota.
+// "7.66s" / "1m2.5s" / "250ms" / "2h3m" -> seconds
+const dur = (x) => {
+  if (!x) return 0;
+  let t = 0;
+  for (const [, n, u] of String(x).matchAll(/([\d.]+)\s*(ms|h|m|s)/g)) t += +n * ({ ms: 0.001, h: 3600, m: 60, s: 1 })[u];
+  return t || parseFloat(x) || 0;
+};
+// Urdu script ka 1 token ~2 haroof, Roman/English ~3.5 — andaza thora zyada rakho
+const estTok = (t) => { const ur = (t.match(/[؀-ۿ]/g) || []).length; return Math.ceil(ur / 2 + (t.length - ur) / 3.5); };
+const KS = {}; // key -> { rem, at } (Groq headers se: is minute mein kitne tokens baqi, kab reset)
+
+async function chat(keys, start, system, user, sid, maxTok = 2000, label = "") {
+  const need = estTok(system + user) + maxTok;
+  for (let i = 0; i < 40; i++) {
     const key = keys[(start + i) % keys.length];
+    const st = KS[key];
+    if (st && st.rem < need && st.at > Date.now()) { // pehle se pata hai limit bharne wali hai: request bhejne se pehle ruko
+      const w = Math.ceil((st.at - Date.now()) / 1000) + 1;
+      await patch(sid, { status: `${label}Groq ki minute limit — ${w}s ruk raha…` });
+      await sleep(w * 1000);
+    }
     let r;
     try {
       r = await fetch(`${GROQ}/chat/completions`, {
         method: "POST",
         headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ model: LLM, temperature: 0.3, reasoning_effort: "low", messages: [
-          { role: "system", content: system }, { role: "user", content: user }] }),
-        signal: AbortSignal.timeout(90000),
+        body: JSON.stringify({ model: LLM, temperature: 0.3, reasoning_effort: "low", max_completion_tokens: maxTok,
+          messages: [{ role: "system", content: system }, { role: "user", content: user }] }),
+        signal: AbortSignal.timeout(120000),
       });
     } catch (e) {
-      await patch(sid, { status: "Internet/Groq jawab nahi de raha — dobara…" });
+      await patch(sid, { status: `${label}Internet/Groq jawab nahi de raha — dobara…` });
       await sleep(5000);
       continue;
     }
-    if (r.status === 413) throw new Error("Hissa bohat bara hai (413)");
-    if (r.status === 429 || r.status >= 500) {
+    const h = r.headers, rem = h.get("x-ratelimit-remaining-tokens");
+    if (rem != null) KS[key] = { rem: +rem, at: Date.now() + dur(h.get("x-ratelimit-reset-tokens")) * 1000 };
+    if (r.status === 429 || r.status === 413 || r.status >= 500) {
+      const body = await r.text().catch(() => "");
+      const daily = /per day|TPD|RPD/i.test(body);
+      // Groq khud batata hai kitna rukna hai: retry-after header ya "try again in 1m2.5s"
+      const w = Math.max(dur(h.get("retry-after")), dur((body.match(/try again in ([\d.hms ]+)/i) || [])[1]),
+        dur(h.get("x-ratelimit-reset-tokens")), 3) + 2;
+      if (daily || w > 300) {
+        if ((i + 1) % keys.length) continue; // doosri key ka din ka quota shayad baqi ho
+        const min = Math.ceil(w / 60);
+        throw new Error(`Aaj ka Groq quota khatam — ${min > 90 ? Math.round(min / 60) + " ghante" : min + " min"} baad Dobara dabao (jitna bana wo save hai)`);
+      }
+      if (r.status === 413 && !/rate|limit/i.test(body)) throw new Error("Hissa bohat bara hai (413)");
       if ((i + 1) % keys.length) continue; // agli key try karo
-      const w = Math.min((parseFloat(r.headers.get("retry-after")) || 20) + 2, 120);
-      await patch(sid, { status: `Groq limit, ${Math.round(w)}s ruk raha…` });
+      await patch(sid, { status: `${label}Groq limit, ${Math.round(w)}s ruk raha…` });
       await sleep(w * 1000);
       continue;
     }
     if (!r.ok) throw new Error(`${r.status} ${(await r.text()).slice(0, 120)}`);
-    return (await r.json()).choices[0].message.content.trim();
+    const out = ((await r.json()).choices[0].message.content || "").trim();
+    if (out) return out;
+    await sleep(2000); // khaali jawab (hadd reasoning mein lag gayi) — dobara
   }
-  throw new Error("Groq bar bar limit de raha");
+  throw new Error("Groq bar bar limit de raha — thori der baad Dobara dabao (jitna bana wo save hai)");
 }
 
 // Har hissa -> CHAPTER + chhota KHULASA + detailed NOTES. Aakhri jod sirf chhote khulason ka
@@ -430,36 +464,42 @@ async function makeNotes(sid, s, keys) {
   const parts = [];
   let cur = "";
   for (const l of s.lines.map((x) => lineTxt(x, (h) => `\n## ${h}`))) {
-    if (cur && (cur + l).length > 5000) { parts.push(cur); cur = ""; }
+    if (cur && (cur + l).length > 3200) { parts.push(cur); cur = ""; } // chhote hisse: ek request minute limit mein aaram se aaye
     cur += l + "\n";
   }
   if (cur) parts.push(cur);
   const MAP = "Bilkul is format mein jawab do:\nCHAPTER: [mm:ss] 3-6 lafz ka unwaan (hisse ka pehla timestamp)\n" +
     "KHULASA: 2 lines\nNOTES:\n(detailed notes — key points, steps, examples, tips, [mm:ss] ke saath)\n\n";
-  const res = [];
-  let next = 0, done = 0, dead = false;
-  await patch(sid, { status: `📝 Notes bana raha… 0/${parts.length}` });
-  await Promise.all(Array.from({ length: Math.min(keys.length, 3, parts.length) }, async (_, w) => {
+  // Pichli dafa limit par ruke the? Jo hisse ban chuke wo dobara mat banao (quota bachao)
+  const sig = `${parts.length}:${s.lines.length}`;
+  const res = s.np && s.np.sig === sig ? [...s.np.res] : [];
+  let done = res.filter(Boolean).length, dead = false;
+  const todo = parts.map((_, i) => i).filter((i) => !res[i]);
+  let next = 0;
+  await patch(sid, { status: `📝 Notes bana raha… ${done}/${parts.length}` });
+  await Promise.all(Array.from({ length: Math.min(keys.length, 3, todo.length) }, async (_, w) => {
     try { await work(w); } catch (e) { dead = true; throw e; } // ek fail = baqi bhi ruk jayen (error status na mite)
   }));
   async function work(w) {
-    while (next < parts.length && !dead) {
-      const i = next++, out = await chat(keys, w, SYS, MAP + parts[i], sid);
+    while (next < todo.length && !dead) {
+      const i = todo[next++];
+      const out = await chat(keys, w, SYS, MAP + parts[i], sid, 2200, `📝 ${done}/${parts.length} · `);
       res[i] = {
         chapter: ((out.match(/CHAPTER:\s*(.+)/i) || [])[1] || `Hissa ${i + 1}`).replace(/\*/g, "").trim(),
         short: ((out.match(/KHULASA:\s*([\s\S]*?)\n\s*\**NOTES/i) || [])[1] || "").trim(),
         notes: (out.split(/\**NOTES:\**\s*/i)[1] || out).trim(),
       };
-      if (!dead) await patch(sid, { status: `📝 Notes bana raha… ${++done}/${parts.length}` });
+      // har bana hissa foran save: limit/error par agli dafa yahin se shuru
+      if (!dead) await patch(sid, { np: { sig, res: [...res] }, status: `📝 Notes bana raha… ${++done}/${parts.length}` });
     }
   }
   await patch(sid, { status: "📝 Aakhri khulasa jod raha…" });
   const top = await chat(keys, 0, SYS,
     "Ye ek lecture ke hisson ke khulase hain. Do: 1) 5-line khulasa 2) 'Action steps' list.\n\n" +
-    res.map((r, i) => `${i + 1}. ${r.chapter}: ${r.short}`).join("\n"), sid);
+    res.map((r, i) => `${i + 1}. ${r.chapter}: ${r.short}`).join("\n"), sid, 1200, "📝 Khulasa · ");
   const notes = [`# ${s.title}`, top, "## Chapters", res.map((r) => `- ${r.chapter}`).join("\n"),
     ...res.map((r) => `## ${r.chapter}\n${r.notes}`)].join("\n\n");
-  await patch(sid, { notes, sections: res, status: "📝 Notes tayyar ✓" });
+  await patch(sid, { notes, sections: res, np: null, status: "📝 Notes tayyar ✓" });
 }
 
 // Quiz hisson mein (har ~4000 chars se kuch sawal) — poore notes ek request mein nahi
@@ -473,15 +513,18 @@ async function makeQuiz(sid, s, keys) {
   }
   if (cur) groups.push(cur);
   const nCards = Math.max(3, Math.ceil(15 / groups.length)), nMcq = Math.max(1, Math.ceil(5 / groups.length));
-  const out = [];
-  for (let i = 0; i < groups.length; i++) {
+  const sig = `${groups.length}:${(s.notes || "").length}`;
+  const out = s.qp && s.qp.sig === sig ? [...s.qp.out] : []; // limit par ruke the to bane hue hisse rakho
+  for (let i = out.length; i < groups.length; i++) {
     await patch(sid, { status: `❓ Quiz bana raha… ${i}/${groups.length}` });
     out.push(await chat(keys, i, SYS,
       `Ye class ke notes ka hissa hai. Inse padhai/revision ke liye banao:\n` +
       `1) ${nCards} flashcards — har ek 'Q: ...' aur agli line 'A: ...' (chhote, saaf). Table bilkul mat banao.\n` +
-      `2) ${nMcq} MCQ — 4 options (a-d), aur aakhir mein 'Jawab:' list\nSirf notes ki baaton se.\n\n${groups[i]}`, sid));
+      `2) ${nMcq} MCQ — 4 options (a-d), aur aakhir mein 'Jawab:' list\nSirf notes ki baaton se.\n\n${groups[i]}`,
+      sid, 1800, `❓ ${i}/${groups.length} · `));
+    await patch(sid, { qp: { sig, out: [...out] } });
   }
-  await patch(sid, { quiz: `# ${s.title} — Quiz\n\n${out.join("\n\n---\n\n")}`, status: "❓ Quiz tayyar ✓" });
+  await patch(sid, { quiz: `# ${s.title} — Quiz\n\n${out.join("\n\n---\n\n")}`, qp: null, status: "❓ Quiz tayyar ✓" });
 }
 
 // Service worker ~30s khamoshi par band ho jata hai; lambe notes ke dauran use jagaye rakho
@@ -525,8 +568,13 @@ mutate(async () => {
 
 // ---- Install/update: v2 data migrate + meta index + toote "live" saaf ----
 async function migrate() {
-  const o = await get(["lines", "key", "keys", "index", "title", "notes", "meta"]);
+  const o = await get(["lines", "key", "keys", "index", "title", "notes", "meta", "rate", "model", "lang", "v38"]);
   const up = {};
+  if (!o.v38) { // v3.8: 2x/Turbo par Urdu ke alfaaz badalte the — purani settings ek dafa behtar default par
+    up.v38 = true;
+    if (String(o.rate) === "2") up.rate = "1.5";
+    if (o.model === "whisper-large-v3-turbo" && (!o.lang || /^(ur|hi|auto)$/.test(o.lang))) up.model = "whisper-large-v3";
+  }
   if (o.key && !o.keys) up.keys = o.key;
   let index = o.index || [];
   if (Array.isArray(o.lines) && o.lines.length) {

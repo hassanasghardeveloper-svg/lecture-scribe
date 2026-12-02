@@ -1,7 +1,7 @@
 // Lecture Scribe — popup (shared.js se: K, two, ts, lineTxt, GROQ, LLM)
 const $ = (id) => document.getElementById(id);
 const store = chrome.storage.local;
-const DEF = { rate: "2", onend: "stop", lang: "ur", model: "whisper-large-v3", chunk: "120", parallel: "2",
+const DEF = { rate: "1.5", onend: "stop", lang: "ur", model: "whisper-large-v3", chunk: "120", parallel: "2",
   course: "", code: "LEC", words: "" };
 const FIELDS = Object.keys(DEF);
 const KNOWN = {}; // course -> file code
