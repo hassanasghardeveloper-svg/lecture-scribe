@@ -1,17 +1,16 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=Noto+Naskh+Arabic:wght@400;500&display=swap" rel="stylesheet">
+<link href="fonts/fonts.css" rel="stylesheet">
 <style>
   /* iSkills ke watch page wala system: Figtree, navy topbar, purple primary, Untitled-UI grays */
   :root {
     --navy: #101828; --g900: #101828; --g700: #344054; --g600: #475467; --g500: #667085; --g400: #98a2b3;
     --g300: #d0d5dd; --g200: #eaecf0; --g100: #f2f4f7; --g50: #f9fafb; --white: #fff;
     --p600: #6b0af3; --p700: #5a08cf; --p100: #ece2fe; --p50: #f5effe; --p25: #fbf8ff;
-    --red: #d92d20; --red50: #fef3f2; --amber: #b54708;
+    --red: #d92d20; --red700: #b42318; --red500: #f04438; --red300: #fda29b; --red200: #fecdca; --red50: #fef3f2; --amber: #b54708; --p300: #c4a0fb;
     --sans: "Figtree", "Segoe UI", sans-serif;
     --urdu: "Noto Naskh Arabic", "Segoe UI", sans-serif;
-    --ring: 0 0 0 4px var(--p100);
+    --ring: 0 0 0 2px var(--white), 0 0 0 4px var(--p600);
     --shadow: 0 1px 2px rgba(16,24,40,.05);
   }
   * { box-sizing: border-box; }
@@ -24,6 +23,8 @@
   :focus-visible { outline: none; box-shadow: var(--ring); }
   svg { width: 18px; height: 18px; flex: none; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
   [hidden] { display: none !important; }
+  ::selection { background: var(--p100); color: var(--g900); }
+  input, textarea { caret-color: var(--p600); }
 
   /* ---------- topbar (iSkills jaisa navy) ---------- */
   .top { height: 48px; flex: none; display: flex; align-items: center; gap: 10px; padding: 0 8px 0 14px; background: var(--navy); color: #fff; }
@@ -43,23 +44,31 @@
     border-radius: 16px; border: 1px solid var(--g300); background: var(--white); font-size: 12px; font-weight: 500; color: var(--g700); }
   .chip span { overflow: hidden; text-overflow: ellipsis; }
   .chip.on { border-color: var(--p600); color: var(--p700); background: var(--p50); }
-  .dot { width: 8px; height: 8px; border-radius: 50%; background: #f04438; flex: none; animation: pulse 1.4s infinite; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--red500); flex: none; animation: pulse 1.4s infinite; }
   @keyframes pulse { 50% { opacity: .35; } }
 
   /* ---------- lesson card ---------- */
   .lesson { padding: 14px 14px 12px; border-bottom: 1px solid var(--g200); flex: none; }
   .alert { display: flex; gap: 8px; align-items: flex-start; padding: 8px 10px; margin-bottom: 10px; border-radius: 8px;
-    background: var(--red50); border: 1px solid #fecdca; color: #b42318; font-size: 12.5px; }
+    background: var(--red50); border: 1px solid var(--red200); color: var(--red700); font-size: 12.5px; }
   .alert svg { width: 16px; height: 16px; margin-top: 1px; }
   .crumb { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--g500); min-width: 0; }
   .crumb .course { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; }
-  .crumb .lecno { flex: none; display: inline-flex; align-items: center; gap: 1px; font-weight: 600; color: var(--p700);
+  .crumb .lecno { flex: none; display: inline-flex; align-items: center; gap: 1px; min-height: 24px; font-weight: 600; color: var(--p700);
     background: var(--p50); border-radius: 6px; padding: 1px 4px 1px 7px; }
   .crumb .lecno input { width: 30px; border: 0; background: none; padding: 0; font-weight: 600; color: var(--p700); font-size: 12px; outline: none; }
   .crumb .lecno.ro { padding-right: 7px; }
+  .crumb .lecno:focus-within { box-shadow: var(--ring); }
   .title { font-size: 16px; font-weight: 600; line-height: 1.35; margin: 4px 0 10px; color: var(--g900);
     display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 
+  .note { margin: -4px 0 10px; font-size: 12px; color: var(--g600); }
+  .note.warn { color: var(--amber); font-weight: 500; }
+  .alert span { flex: 1; }
+  .alert .x { flex: none; width: 24px; height: 24px; margin: -3px -4px -3px 0; display: grid; place-items: center; border-radius: 6px; color: inherit; }
+  .alert .x:hover { background: var(--red200); }
+  #keyStat.ok { color: #067647; font-weight: 600; } #keyStat.bad { color: var(--red700); font-weight: 600; }
+  .help a, .fhint a { color: var(--p700); font-weight: 600; }
   .prog { margin: -2px 0 12px; }
   .track { height: 6px; border-radius: 6px; background: var(--g100); overflow: hidden; }
   .track i { display: block; height: 100%; width: 0; background: var(--p600); border-radius: 6px; transition: width .8s ease; }
@@ -69,13 +78,13 @@
   .stats > span + span::before { content: ""; display: inline-block; width: 3px; height: 3px; border-radius: 50%; background: var(--g400); margin: 0 8px; vertical-align: middle; }
   .stats b { font-weight: 600; color: var(--g900); font-variant-numeric: tabular-nums; }
   .stats .warn { color: var(--amber); font-weight: 500; }
-  .stats .recd { color: #b42318; font-weight: 600; display: inline-flex; align-items: center; gap: 6px; }
+  .stats .recd { color: var(--red700); font-weight: 600; display: inline-flex; align-items: center; gap: 6px; }
 
   .actions { display: flex; gap: 8px; }
   .primary { flex: 1; height: 42px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; border-radius: 8px;
     background: var(--p600); color: #fff; font-weight: 600; font-size: 14px; box-shadow: var(--shadow); transition: background .15s; }
   .primary:hover:not(:disabled) { background: var(--p700); }
-  body[data-rec] #rec { background: var(--white); color: #b42318; border: 1px solid #fda29b; }
+  body[data-rec] #rec { background: var(--white); color: var(--red700); border: 1px solid var(--red300); }
   body[data-rec] #rec:hover:not(:disabled) { background: var(--red50); }
   .secondary { height: 42px; padding: 0 12px; display: inline-flex; align-items: center; gap: 6px; border-radius: 8px;
     border: 1px solid var(--g300); background: var(--white); color: var(--g700); font-weight: 600; font-size: 13px; box-shadow: var(--shadow); }
@@ -91,11 +100,12 @@
   .tab[aria-selected="true"]::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; background: var(--p600); }
   .tab .has { display: inline-block; width: 6px; height: 6px; margin-left: 5px; border-radius: 50%; background: var(--p600); vertical-align: 2px; }
   .search { margin: 0 0 6px auto; display: flex; align-items: center; gap: 6px; height: 32px; width: 120px; padding: 0 10px;
-    border: 1px solid var(--g300); border-radius: 8px; background: var(--white); color: var(--g400); transition: width .2s; }
-  .search:focus-within { width: 132px; border-color: #c4a0fb; box-shadow: var(--ring); }
+    border: 1px solid var(--g300); border-radius: 8px; background: var(--white); color: var(--g500); transition: width .2s; }
+  .search:focus-within { width: 132px; border-color: var(--p300); box-shadow: var(--ring); }
   .search svg { width: 15px; height: 15px; }
   .search input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; font-size: 13px; color: var(--g900); }
-  .search input::placeholder { color: var(--g400); }
+  .search input:focus-visible { box-shadow: none; }
+  .search input::placeholder { color: var(--g500); }
 
   /* ---------- search results bar ---------- */
   .sbar { flex: none; display: flex; align-items: center; gap: 4px; padding: 4px 8px 4px 14px; background: var(--p25); border-bottom: 1px solid var(--g200); font-size: 12px; color: var(--g600); }
@@ -123,11 +133,12 @@
   .md { padding: 4px 16px 10px; font-size: 13.5px; color: var(--g700); }
   .md h1, .md h2, .md h3 { color: var(--g900); line-height: 1.3; margin: 14px 0 4px; }
   .md h1 { font-size: 17px; } .md h2 { font-size: 15px; } .md h3 { font-size: 14px; }
-  .md ul { margin: 4px 0; padding-left: 18px; } .md li { margin: 3px 0; } .md li::marker { color: var(--p600); }
+  .md ul, .md ol { margin: 4px 0; padding-left: 18px; } .md li { margin: 3px 0; } .md li::marker { color: var(--p600); }
   .md p { margin: 6px 0; } .md strong { color: var(--g900); }
   .md code { font-size: 12px; background: var(--g100); padding: 1px 5px; border-radius: 4px; word-break: break-all; }
   .card { margin: 8px 14px; padding: 12px; border-radius: 10px; border: 1px solid var(--g200); background: var(--white); box-shadow: var(--shadow); cursor: pointer; }
-  .card:hover { border-color: #c4a0fb; }
+  .card:hover { border-color: var(--p300); }
+  .card:focus-visible { border-color: var(--p600); }
   .card .q { font-weight: 600; color: var(--g900); }
   .card .a { margin-top: 6px; color: var(--g600); filter: blur(5px); transition: filter .2s; user-select: none; }
   .card.open { cursor: default; } .card.open .a { filter: none; user-select: text; }
@@ -150,7 +161,7 @@
     background: var(--white); font-size: 12.5px; font-weight: 600; color: var(--g700); box-shadow: var(--shadow); }
   .btn:hover:not(:disabled) { background: var(--g50); color: var(--g900); }
   .btn svg { width: 15px; height: 15px; }
-  .foot .count { margin-left: auto; font-size: 12px; color: var(--g500); white-space: nowrap; }
+  .foot .count { margin-left: auto; font-size: 12px; color: var(--g500); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 
   /* ---------- library (course content jaisa) ---------- */
   .head { display: flex; align-items: center; gap: 10px; padding: 12px 14px 10px; flex: none; }
@@ -167,13 +178,15 @@
   .item.cur { background: var(--p25); box-shadow: inset 3px 0 0 var(--p600); }
   .chk { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; background: var(--p600); color: #fff; }
   .chk svg { width: 12px; height: 12px; stroke-width: 3; }
-  .chk.live { background: var(--red50); } .chk.live i { width: 8px; height: 8px; border-radius: 50%; background: #f04438; animation: pulse 1.4s infinite; }
+  .chk.live { background: var(--red50); } .chk.live i { width: 8px; height: 8px; border-radius: 50%; background: var(--red500); animation: pulse 1.4s infinite; }
   .item .open { text-align: left; min-width: 0; }
   .item .open b { display: block; font-size: 13.5px; font-weight: 600; color: var(--g900); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .item .open small { font-size: 12px; color: var(--g500); }
-  .del { width: 30px; height: 30px; display: grid; place-items: center; border-radius: 8px; color: var(--g400); }
+  .del { width: 30px; height: 30px; display: grid; place-items: center; border-radius: 8px; color: var(--g500); }
   .del:hover:not(:disabled) { color: var(--red); background: var(--red50); }
-  .del.armed { color: #fff; background: var(--red); }
+  .del.armed, .del.armed:hover:not(:disabled) { width: auto; padding: 0 10px; color: #fff; background: var(--red); font-size: 12px; font-weight: 600; white-space: nowrap; }
+  .fx { font: inherit; color: inherit; background: none; border: 0; padding: 0; border-bottom: 1.5px dotted #079455; cursor: pointer; }
+  .fx:hover { background: #ecfdf3; }
   .del svg { width: 16px; height: 16px; }
 
   /* ---------- settings ---------- */
@@ -185,13 +198,14 @@
   .f { display: grid; gap: 6px; font-size: 13px; font-weight: 500; color: var(--g700); }
   .f.full { grid-column: 1 / -1; }
   .f .fhint { font-size: 12px; font-weight: 400; color: var(--g500); line-height: 1.4; }
+  .f input::placeholder, .f textarea::placeholder { color: var(--g500); }
   .f input, .f select, .f textarea { width: 100%; height: 38px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--g300);
     background: var(--white); font-size: 13.5px; font-weight: 400; color: var(--g900); box-shadow: var(--shadow); outline: none; }
   .f textarea { height: auto; min-height: 56px; padding: 8px 12px; resize: vertical; font: 400 12px/1.5 Consolas, monospace; }
   #keys:not(:focus) { -webkit-text-security: disc; }
   .f select { appearance: none; cursor: pointer; padding-right: 32px;
     background: var(--white) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M1 1.5l5 5 5-5' stroke='%23667085' stroke-width='1.7' fill='none' stroke-linecap='round'/%3E%3C/svg%3E") no-repeat right 12px center; }
-  .f input:focus, .f select:focus, .f textarea:focus { border-color: #c4a0fb; box-shadow: var(--ring); }
+  .f input:focus, .f select:focus, .f textarea:focus { border-color: var(--p300); box-shadow: var(--ring); }
   .help { grid-column: 1 / -1; margin: -6px 0 0; font-size: 12px; color: var(--g500); }
   .switch { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; font-size: 13px; font-weight: 500; color: var(--g700); cursor: pointer; }
   .switch input { appearance: none; width: 36px; height: 20px; border-radius: 12px; background: var(--g200); position: relative; cursor: pointer; transition: background .15s; margin: 0; flex: none; }
@@ -201,16 +215,18 @@
 
   .byline { margin: 14px 0 0; text-align: center; font-size: 12px; color: var(--g500); }
   .byline b { color: var(--g700); font-weight: 600; }
-  .toast { position: fixed; left: 50%; bottom: 58px; transform: translate(-50%, 10px); opacity: 0; pointer-events: none;
+  .toast { z-index: 50; position: fixed; left: 50%; bottom: 58px; transform: translate(-50%, 10px); opacity: 0; pointer-events: none;
     padding: 8px 14px; border-radius: 8px; background: var(--navy); color: #fff; font-size: 13px; font-weight: 500;
-    box-shadow: 0 12px 16px -4px rgba(16,24,40,.12); transition: .18s ease; white-space: nowrap; }
+    box-shadow: 0 12px 16px -4px rgba(16,24,40,.12); transition: .18s ease; width: max-content; max-width: calc(100% - 28px); text-align: center; }
   .toast.show { opacity: 1; transform: translate(-50%, 0); }
 
-  @media (prefers-reduced-motion: reduce) { *, *::after { animation: none !important; transition: none !important; } }
+  @media (prefers-reduced-motion: reduce) { *, *::after { animation: none !important; transition-property: opacity, background-color, color !important; }
+    .toast, .toast.show { transform: translate(-50%, 0); } }
 </style></head>
 <body>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
-    <symbol id="i-lib" viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h12"/></symbol>
+    <symbol id="i-lib" viewBox="0 0 24 24"><path d="M4 19.5V5a2 2 0 0 1 2-2h13v16H6.5a2.5 2.5 0 0 0 0 5H19M8 7h7"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
     <symbol id="i-set" viewBox="0 0 24 24"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></symbol>
     <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></symbol>
     <symbol id="i-rec" viewBox="0 0 24 24"><circle cx="12" cy="12" r="6" fill="currentColor" stroke="none"/></symbol>
@@ -218,6 +234,7 @@
     <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></symbol>
     <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></symbol>
     <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></symbol>
+    <symbol id="i-redo" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></symbol>
     <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/></symbol>
     <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></symbol>
     <symbol id="i-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16.5v.5"/></symbol>
@@ -240,23 +257,25 @@
   <!-- ================= MAIN ================= -->
   <main class="view" id="vMain">
     <div class="live" id="live" hidden></div>
-    <section class="lesson" aria-live="polite">
-      <div class="alert" id="err" role="alert" hidden><svg><use href="#i-alert"/></svg><span id="errText"></span></div>
+    <section class="lesson">
+      <div class="alert" id="err" role="alert" hidden><svg><use href="#i-alert"/></svg><span id="errText"></span><button class="x" id="errX" aria-label="Band karo"><svg width="14" height="14"><use href="#i-x"/></svg></button></div>
       <div class="crumb" id="kicker"></div>
       <div class="title" id="title"></div>
+      <p class="note" id="note" aria-live="polite" hidden></p>
       <div class="prog" id="prog" hidden><div class="track"><i id="bar"></i></div><div class="stats" id="stats"></div></div>
       <div class="actions">
         <button class="primary" id="rec"><svg id="recIcon"><use href="#i-rec"/></svg><span id="recLabel">Start recording</span></button>
-        <button class="secondary" id="retry" title="Jo hisse Groq par fail hue, unka audio mehfooz hai — dobara bhejo" hidden><svg><use href="#i-spark"/></svg><span id="retryLabel">Dobara</span></button>
+        <button class="secondary" id="fresh" title="Purana transcript rehne do, bilkul naya alag banao" hidden>Naya</button>
+        <button class="secondary" id="retry" title="Jo hisse Groq par fail hue, unka audio mehfooz hai — dobara bhejo" hidden><svg><use href="#i-redo"/></svg><span id="retryLabel">Dobara</span></button>
         <button class="secondary" id="cap" title="YouTube video ka apna transcript — recording ki zaroorat nahi" hidden><svg><use href="#i-doc"/></svg>Captions</button>
       </div>
     </section>
 
     <div class="tabsbar">
-      <div role="tablist">
-        <button class="tab" role="tab" data-v="t" aria-selected="true">Transcript</button>
-        <button class="tab" role="tab" data-v="n">Notes<i class="has" id="hasN" hidden></i></button>
-        <button class="tab" role="tab" data-v="q">Quiz<i class="has" id="hasQ" hidden></i></button>
+      <div role="tablist" aria-label="Lecture ka mawad">
+        <button class="tab" role="tab" id="tab-t" aria-controls="pane" data-v="t" aria-selected="true">Transcript</button>
+        <button class="tab" role="tab" id="tab-n" aria-controls="pane" data-v="n" aria-selected="false" tabindex="-1">Notes<i class="has" id="hasN" hidden></i></button>
+        <button class="tab" role="tab" id="tab-q" aria-controls="pane" data-v="q" aria-selected="false" tabindex="-1">Quiz<i class="has" id="hasQ" hidden></i></button>
       </div>
       <label class="search"><svg><use href="#i-search"/></svg><input id="q" type="search" placeholder="Search" aria-label="Search"></label>
     </div>
@@ -265,11 +284,12 @@
       <button class="nav" id="prev" title="Pichla (Shift+Enter)" aria-label="Pichla nateeja"><svg><use href="#i-up"/></svg></button>
       <button class="nav" id="next" title="Agla (Enter)" aria-label="Agla nateeja"><svg><use href="#i-dn"/></svg></button>
     </div>
-    <div class="pane" id="pane" role="tabpanel"></div>
+    <div class="pane" id="pane" role="tabpanel" aria-labelledby="tab-t" tabindex="0"></div>
     <div class="foot">
       <button class="btn" id="copy"><svg><use href="#i-copy"/></svg>Copy</button>
       <button class="btn" id="dl"><svg><use href="#i-down"/></svg><span id="dlLabel">.txt</span></button>
       <button class="btn" id="srt" title="Subtitle file — video player ke liye">.srt</button>
+      <button class="btn" id="fix" hidden style="white-space:nowrap"><span id="fixLabel">Lafz theek</span></button>
       <button class="btn" id="regen" hidden><svg><use href="#i-spark"/></svg>Dobara</button>
       <span class="count" id="count"></span>
     </div>
@@ -280,6 +300,12 @@
     <div class="head"><button class="back" data-back aria-label="Wapas"><svg><use href="#i-back"/></svg></button><h2>Library</h2></div>
     <label class="search lsearch"><svg><use href="#i-search"/></svg><input id="lq" type="search" placeholder="Lecture ya koi lafz dhundo" aria-label="Library search"></label>
     <div class="lib" id="lib"></div>
+    <div class="foot">
+      <button class="btn" id="bak" title="Saare lectures ek file mein (API key shamil nahi)"><svg><use href="#i-down"/></svg>Backup</button>
+      <button class="btn" id="rst" title="Backup file se lectures wapas laao"><svg><use href="#i-up"/></svg>Restore</button>
+      <input type="file" id="rstFile" accept=".json,application/json" hidden>
+      <span class="count">Extension remove = sab mit jata hai</span>
+    </div>
   </section>
 
   <!-- ================= SETTINGS ================= -->
@@ -297,7 +323,7 @@
       <div class="sgroup">
         <h3>Transcript<small>iSkills par course aur lecture khud pehchana jata hai</small></h3>
         <label class="f">Zabaan
-          <select id="lang"><option value="ur">Urdu</option><option value="hi">Hindi</option><option value="en">English</option><option value="auto">Auto detect</option></select></label>
+          <select id="lang"><option value="ur-roman">Roman Urdu</option><option value="ur">Urdu</option><option value="hi">Hindi</option><option value="en">English</option><option value="auto">Auto detect</option></select></label>
         <label class="f">Model
           <select id="model"><option value="whisper-large-v3">Large v3 — accurate</option><option value="whisper-large-v3-turbo">Turbo — tez (Urdu mein ghalti zyada)</option></select></label>
         <label class="f full">Khaas lafz (spelling sahi aaye)<input id="words" placeholder="Course ke English/technical lafz, comma se"><span class="fhint">Course ke English lafz jo sir bolte hain, comma se. Misaal: SEO, keyword, backlink. Khaali bhi chhor sakte ho.</span></label>
@@ -310,13 +336,13 @@
       </div>
       <div class="sgroup">
         <h3>Groq<small>Free limit: ek account ≈ 2 ghante audio har ghante</small></h3>
-        <label class="f full">API keys — har line mein ek
-          <textarea id="keys" rows="2" placeholder="gsk_..." spellcheck="false"></textarea></label>
+        <label class="f full" id="keyBox">API keys — har line mein ek
+          <textarea id="keys" rows="2" placeholder="gsk_..." spellcheck="false"></textarea><span class="fhint">Free key: <a href="https://console.groq.com/keys" target="_blank" rel="noopener">console.groq.com/keys</a> → sign in → Create API Key → copy → yahan paste</span><span class="fhint" id="keyStat" aria-live="polite"></span></label>
         <label class="f">Chunk size
           <select id="chunk"><option value="60">1 min</option><option value="120">2 min</option><option value="300">5 min</option></select></label>
         <label class="f">Parallel requests
           <select id="parallel"><option value="1">1</option><option value="2">2</option><option value="3">3</option></select></label>
-        <p class="help">Kai lectures ek saath record karne ho to doosre Groq account ki key bhi daalo.</p>
+        <p class="help">Kai lectures ek saath record karne ho to <b>doosre Groq account</b> ki key daalo (ek hi account ki 2 keys se limit nahi barhti).</p>
       </div>
       <p class="byline">Lecture Scribe · Made by <b>Hassan Asghar</b></p>
     </div>

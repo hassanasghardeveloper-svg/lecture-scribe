@@ -1,4 +1,4 @@
-LECTURE SCRIBE v1.4 — Chrome / Edge extension
+LECTURE SCRIBE v2.0 — Chrome / Edge extension
 Made by Hassan Asghar
 Online lecture ki video tez speed (1.5x) par record karke Urdu / Hindi / English transcript,
 notes aur quiz banata hai. Groq Whisper (free) use karta hai.
@@ -23,7 +23,9 @@ MICROSOFT EDGE:
 5. Puzzle (🧩) icon -> Lecture Scribe ke saath aankh (👁 "Show in toolbar") dabao.
    Edge kabhi "Turn off developer mode extensions" poochay to X dabao, Turn off NAHI.
 
-Purana version laga hai? Pehle usay Remove karo, phir naya Load unpacked.
+Purana version laga hai? ZAROORI: Remove karne se saare transcript mit jate hain.
+  v1.4 wale: pehle apne transcripts .txt mein download kar lo, phir Remove, phir naya Load unpacked.
+  v2.0 ke baad: Library -> "Backup" se file save karo, naye version mein Library -> "Restore".
 Firefox / Safari / phone par nahi chalta (in mein tab ki awaaz record karne wala feature nahi).
 
 =====================================================================
@@ -34,6 +36,20 @@ GROQ KEY (free, ek dafa)
 3. Extension ka icon dabao -> Settings -> "API keys" mein paste karo.
    (Kai lectures ek saath karne hon to doosre Groq account ki key bhi neeche wali line mein daal do.)
 Apni key kisi ko mat do.
+
+=====================================================================
+v2.0 MEIN NAYA
+=====================================================================
+- Default zabaan Roman Urdu (Settings se Urdu / Hindi / English bhi).
+- Behtar transcript: English lafz English mein, full stop / comma, khamoshi wale khayali
+  "shukriya" nahi aate; kharab hissa khud dobara banta hai.
+- "Lafz theek" button: ghalat sune lafz (jaise ٹیپیٹر -> chapter) Groq se theek.
+  Hara lafz = theek kiya hua; us par click = wapas asal. Course ki lafz-list khud seekhti hai.
+- Resume: adhoora lecture wahin se aage jurta hai. Poora ho chuka ho to "Notes dekho".
+- 20 min video ruki rahe ya tab band ho jaye to recording khud ruk jati hai (Resume se aage).
+- Internet / Groq limit ki wajah se fail hisse har 15 min khud dobara bhejta hai.
+- Lecture number ghalat ho to upar L box mein badlo.
+- Library: Backup / Restore.
 
 =====================================================================
 ISTEMAL
@@ -52,7 +68,7 @@ Settings:
 - "Video khatam hone par -> Agla lecture bhi": iSkills par module ka agla video lecture khud
   khulta hai, pehle se bane lecture chhor deta hai, module khatam par ruk jata hai.
 - "Khaas lafz": course ke English lafz jo sir bolte hain, comma se. Misaal: SEO, keyword, backlink.
-  Is se in ki spelling sahi aati hai. Khaali bhi chhor sakte ho.
+  Is se in ki spelling sahi aati hai. Khaali bhi chhor sakte ho (lecture ke naam se khud lete hain).
 
 Toolbar icon:  REC = recording chal rahi | ✓ = tayyar | ! = kuch hisse fail (popup mein "Dobara").
 
@@ -62,4 +78,5 @@ ZAROORI BAATEIN
 - Awaaz Groq ko jati hai (transcription ke liye). Transcript sirf aapke computer par rehte hain.
 - Course ki recordings/transcripts sirf apni padhai ke liye — aage share mat karo.
 - Chrome ya Edge 116 ya naya chahiye.
-- Free Groq limit: ek key ≈ 2 ghante audio har ghante (1.5x par ek waqt mein ~2-3 recordings).
+- Free Groq limit: ~8 ghante audio roz (1.5x par ~12 ghante lecture). Notes/Lafz theek: roz ~3 lambe lecture.
+  Zyada chahiye to DOOSRE Groq account ki key daalo (ek account ki do keys se limit nahi barhti).

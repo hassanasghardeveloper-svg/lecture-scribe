@@ -218,7 +218,7 @@ async function split(sid, title) {
   if (s0) try { pos = (await chrome.scripting.executeScript({ target: { tabId: s0.tabId }, func: lessonPos }))[0].result; } catch (e) {}
   await mutate(async () => {
     const s = await getS(sid);
-    if (!s) return;
+    if (!s || !s.recording || s.stopping) return; // Stop dab chuka — naya lecture mat banao
     const tab = await chrome.tabs.get(s.tabId).catch(() => null);
     const nsid = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
     const lec = lecNo(title) || pos || (s.lec ? s.lec + 1 : null);
@@ -299,18 +299,27 @@ async function captions(m) {
 
 // ---- Sessions ----
 async function start(m) {
-  const sid = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  const sid0 = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   starting++; // shuru se: beech mein doosri recording khatam ho to offscreen band na ho jaye
   try {
     await ensureOffscreen();
-    const { live = {}, meta = {} } = await get(["live", "meta"]);
-    if (live[m.tabId]) return { error: "Ye tab pehle se record ho raha hai" };
-    if (m.lesson && Object.values(live).some((x) => sameLesson(meta[x], m)))
-      return { error: "Ye lecture doosri tab mein record ho raha hai" };
-    await mutate(async () => {
-      const { live = {}, index = [], lecs = {} } = await get(["live", "index", "lecs"]);
+    let busy = "", sid = sid0;
+    await mutate(async () => { // check aur likhna ek saath — do tez clicks se do recordings na banein
+      const { live = {}, index = [], lecs = {}, meta = {} } = await get(["live", "index", "lecs", "meta"]);
+      if (live[m.tabId]) return (busy = "Ye tab pehle se record ho raha hai");
+      if (m.lesson && Object.values(live).some((x) => sameLesson(meta[x], m)))
+        return (busy = "Ye lecture doosri tab mein record ho raha hai");
+      const old = m.resume && (await getS(m.resume));
+      if (old && !old.recording) { // RESUME: wahi session, purani lines rehti hain, nayi aage judti hain
+        sid = old.sid;
+        m.prev = old.lines || [];
+        m.startIdx = ((old.resumes || 0) + 1) * 10000; // purane (fail) chunks ki IDs se takrao na ho
+        await save({ ...old, tabId: m.tabId, url: m.url || old.url, rate: m.rate, recording: true, stopping: false,
+          resumes: (old.resumes || 0) + 1, status: "Resume — aage jod raha…" }, { live: { ...live, [m.tabId]: sid }, view: sid });
+        return;
+      }
       await save({ sid, tabId: m.tabId, title: m.title, url: m.url, rate: m.rate, created: Date.now(),
-        course: m.course, code: m.code, lec: m.lec, lesson: m.lesson || "",
+        course: m.course, code: m.code, lec: m.lec, lesson: m.lesson || "", words: m.words || "",
         recording: true, status: "Recording shuru…", lines: [], notes: "", quiz: "" }, {
         live: { ...live, [m.tabId]: sid },
         index: [sid, ...index],
@@ -318,6 +327,12 @@ async function start(m) {
         lecs: { ...lecs, [m.code]: Math.max(lecs[m.code] || 0, m.lec || 0) },
       });
     });
+    if (busy) return { error: busy };
+    if (m.prev && m.prev.length) { // Resume: video ko wahan le jao jahan pichli dafa ruki thi (5s pehle, jor par lafz na kate)
+      const end = Math.max(0, ...m.prev.filter((l) => l && l.t && l.s != null).map((l) => l.e || l.s));
+      if (end > 10) await chrome.scripting.executeScript({ target: { tabId: m.tabId, allFrames: true }, func: seekTo,
+        args: [Math.max(0, end - 5)] }).catch(() => {});
+    }
     try {
       await chrome.runtime.sendMessage({ ...m, sid, target: "offscreen", cmd: "start" });
     } catch (e) {
@@ -333,23 +348,25 @@ async function start(m) {
   return { ok: true, sid };
 }
 
-async function stopSession(sid) {
+async function stopSession(sid, why) {
   const s = await getS(sid);
   if (!s) return;
   await patch(sid, { stopping: true }); // ab agla lecture khule to 2x dobara na lage
   await control(s.tabId, 1, false);
-  if (await chrome.offscreen.hasDocument()) await chrome.runtime.sendMessage({ target: "offscreen", cmd: "stop", sid }).catch(() => {});
+  if (await chrome.offscreen.hasDocument()) await chrome.runtime.sendMessage({ target: "offscreen", cmd: "stop", sid, why }).catch(() => {});
   else await finished(sid, "Band");
 }
 
-async function finished(sid, status, failed) {
+async function finished(sid, status, failed, x = {}) {
   let tabId;
   await mutate(async () => {
     const s = await getS(sid);
     const { live = {} } = await get("live");
     for (const t in live) if (live[t] === sid) delete live[t];
     tabId = s && s.tabId;
-    if (s) await save({ ...s, recording: false, stopping: false, status, ...(failed != null ? { failed } : {}) }, { live });
+    // video aakhir tak chali = lecture poora (ek dafa poora to poora; Resume se aakhir tak pahunche to bhi)
+    const more = { ...(x.ended ? { ended: true } : {}), ...(x.dur ? { dur: x.dur } : {}) };
+    if (s) await save({ ...s, ...more, recording: false, stopping: false, status, ...(failed != null ? { failed } : {}) }, { live });
     else await set({ live });
   });
   chrome.storage.session.remove("m:" + sid);
@@ -404,12 +421,12 @@ const dur = (x) => {
   return t || parseFloat(x) || 0;
 };
 // Urdu script ka 1 token ~2 haroof, Roman/English ~3.5 — andaza thora zyada rakho
-const estTok = (t) => { const ur = (t.match(/[؀-ۿ]/g) || []).length; return Math.ceil(ur / 2 + (t.length - ur) / 3.5); };
 const KS = {}; // key -> { rem, at } (Groq headers se: is minute mein kitne tokens baqi, kab reset)
 
-async function chat(keys, start, system, user, sid, maxTok = 2000, label = "") {
-  const need = estTok(system + user) + maxTok;
+async function chat(keys, start, system, user, sid, maxTok = 2000, label = "", json = false) {
+  let blank = 0, trunc = 0;
   for (let i = 0; i < 40; i++) {
+    const need = estTok(system + user) + maxTok; // maxTok adhoore jawab par barhta hai
     const key = keys[(start + i) % keys.length];
     const st = KS[key];
     if (st && st.rem < need && st.at > Date.now()) { // pehle se pata hai limit bharne wali hai: request bhejne se pehle ruko
@@ -423,6 +440,7 @@ async function chat(keys, start, system, user, sid, maxTok = 2000, label = "") {
         method: "POST",
         headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
         body: JSON.stringify({ model: LLM, temperature: 0.3, reasoning_effort: "low", max_completion_tokens: maxTok,
+          ...(json ? { response_format: { type: "json_object" } } : {}),
           messages: [{ role: "system", content: system }, { role: "user", content: user }] }),
         signal: AbortSignal.timeout(120000),
       });
@@ -451,8 +469,14 @@ async function chat(keys, start, system, user, sid, maxTok = 2000, label = "") {
       continue;
     }
     if (!r.ok) throw new Error(`${r.status} ${(await r.text()).slice(0, 120)}`);
-    const out = ((await r.json()).choices[0].message.content || "").trim();
+    const ch = (await r.json()).choices[0], out = (ch.message.content || "").trim();
+    if (ch.finish_reason === "length") { // jawab beech mein kata — aadha save mat karo, zyada jagah de kar dobara
+      if (++trunc > 1) throw new Error("Jawab hadd se lamba ho gaya — Dobara dabao (jitna bana wo save hai)");
+      maxTok = Math.min(Math.round(maxTok * 1.5), 4000);
+      continue;
+    }
     if (out) return out;
+    if (++blank > 2) throw new Error("Groq ne khaali jawab diya — thori der baad Dobara dabao");
     await sleep(2000); // khaali jawab (hadd reasoning mein lag gayi) — dobara
   }
   throw new Error("Groq bar bar limit de raha — thori der baad Dobara dabao (jitna bana wo save hai)");
@@ -539,14 +563,119 @@ const setJob = (sid, kind) => mutate(async () => {
   await set({ jobs });
 });
 
+const running = new Set(); // is service worker mein chalti notes/quiz jobs (do tez clicks = ek job)
+// ---- "Lafz theek karo": sirf ghalat sune English/technical lafz, awaaz milni chahiye, har fix wapas ho sakta ----
+const FIX_SYS = `You proofread an automatic transcript of a Pakistani teacher's class (Urdu or Roman Urdu mixed with English technical words).
+Speech recognition often writes English words wrongly — as Urdu-script spellings of a misheard sound (e.g. ٹیپیٹر for "chapter", آرپورٹ for "report"), or as misspelled Latin words.
+Fix ONLY such misheard English/technical words and names, and only when the correct word is clear from the glossary or the sentence.
+Rules:
+- Never add, remove or reorder ideas, sentences or Urdu words. Do not touch Urdu grammar, style or punctuation.
+- "from": copied exactly from the line, 1-3 words. "to": the correct word(s) in English Latin letters, 1-3 words, sounding like "from".
+- If unsure, leave it. Most lines need no fix.
+Reply with JSON only: {"fixes":[{"id":<line number>,"from":"...","to":"..."}]} or {"fixes":[]}.`;
+const SK = { "ب":"b","پ":"p","ت":"t","ٹ":"t","ط":"t","ث":"s","س":"s","ص":"s","ش":"s","ج":"j","چ":"c","خ":"k","ق":"k","ک":"k",
+  "د":"d","ڈ":"d","ذ":"z","ز":"z","ض":"z","ظ":"z","ژ":"z","ر":"r","ڑ":"r","ف":"f","گ":"g","غ":"g","ل":"l","م":"m","ن":"n","ں":"n" };
+function skel(t) { // awaaz ka dhancha: sirf consonants
+  t = t.toLowerCase();
+  if (/[\u0600-\u06FF]/.test(t)) return [...t].map((ch) => SK[ch] || "").join("");
+  return t.replace(/ch/g, "C").replace(/sh/g, "s").replace(/th/g, "t").replace(/ph/g, "f").replace(/kh/g, "k").replace(/gh/g, "g")
+    .replace(/c(?=[eiy])/g, "s").replace(/[cq]/g, "k").replace(/x/g, "ks").replace(/C/g, "c").replace(/[^bcdfgjklmnprstz]/g, "");
+}
+function soundSim(a, b) {
+  const d = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    let p = d[0]; d[0] = i;
+    for (let j = 1; j <= b.length; j++) { const t = d[j]; d[j] = Math.min(d[j] + 1, d[j - 1] + 1, p + (a[i - 1] === b[j - 1] ? 0 : 1)); p = t; }
+  }
+  return 1 - d[b.length] / Math.max(a.length, b.length, 1);
+}
+const STOP_UR = new Set("ہے ہیں تھا تھی تھے ہو کے کی کا کو سے میں پر اور یہ وہ ہم آپ تم تو بھی نہیں کہ جو کر کرنا کریں گے گی بہت اب پھر اس ان ایک دو ہی لیکن یا جب تک کچھ سب hai hain tha thi ka ki ke ko se mein par aur ye wo hum aap bhi nahi ke jo kar ab phir is un ek do hi lekin ya jab tak kuch sab".split(" "));
+const parseFixes = (out) => { try { return JSON.parse(out.slice(out.indexOf("{"), out.lastIndexOf("}") + 1)).fixes || []; } catch (e) { return []; } };
+function guardFixes(fixes, lines, win, terms, deny) {
+  const T = new Set(terms.map((t) => t.toLowerCase())), ok = [], per = {};
+  const words = win.reduce((n, i) => n + lines[i].t.split(/\s+/).length, 0);
+  let changed = 0;
+  for (const f of Array.isArray(fixes) ? fixes : []) {
+    const id = +f.id, l = lines[id], from = String(f.from || "").trim(), to = String(f.to || "").trim();
+    if (!l || !win.includes(id) || !from || !to || !wordRe(from).test(l.t)) continue; // hoobahoo, poora lafz
+    if (from.split(/\s+/).length > 3 || to.split(/\s+/).length > 3 || to.length > 40) continue;
+    if (!/^[A-Za-z0-9][A-Za-z0-9 .+#&'-]*$/.test(to) || from.toLowerCase() === to.toLowerCase()) continue;
+    if (from.split(/\s+/).some((w) => STOP_UR.has(w.toLowerCase())) || deny[`${from}→${to}`]) continue;
+    if (/\d/.test(to) && !/[\d۰-۹]/.test(from)) continue; // naye number nahi
+    const a = skel(from), b = skel(to);
+    if (a.length < 2 || b.length > 2 * a.length + 1 || a.length > 2 * b.length + 1) continue;
+    if (soundSim(a, b) < (T.has(to.toLowerCase()) ? 0.5 : 0.67)) continue; // awaaz milni chahiye
+    if ((per[id] = (per[id] || 0) + 1) > 4) continue;
+    changed += from.split(/\s+/).length;
+    ok.push({ id, from, to });
+  }
+  return changed > words * 0.15 ? [] : ok; // had se zyada badla = poori window radd
+}
+async function makeFix(sid, s, keys) {
+  const { gloss = {}, words = "" } = await get(["gloss", "words"]);
+  const code = s.code || "-", g = gloss[code] || {}, deny = g.deny || {};
+  const terms = topTerms(g, { words: s.words || words, title: s.title, lesson: s.lesson }, 60);
+  const known = Object.entries(g.alias || {}).sort((a, b) => b[1].n - a[1].n).slice(0, 25).map(([f, a]) => `${f}→${a.to}`);
+  const lines = s.lines.map((l) => (l && typeof l === "object" ? { ...l, fx: l.fx && l.fx.map((x) => ({ ...x })) } : l));
+  const ids = lines.map((l, i) => (l && typeof l === "object" && l.t ? i : -1)).filter((i) => i >= 0);
+  const wins = []; let cur = [], len = 0;
+  for (const i of ids) {
+    const n = (lines[i].o || lines[i].t).length;
+    if (cur.length && len + n > 2400) { wins.push(cur); cur = []; len = 0; }
+    cur.push(i); len += n;
+  }
+  if (cur.length) wins.push(cur);
+  const head = `Course: ${s.course || "-"} | Lecture: ${s.title || "-"}\nGlossary (correct spellings): ${terms.join(", ") || "-"}\nKnown mishearings: ${known.join(", ") || "-"}`;
+  const sig = `${lines.length}:${wins.length}`, resume = s.fxp && s.fxp.sig === sig;
+  let fixed = resume ? s.fxp.n : 0;
+  const learned = [];
+  for (let w = resume ? s.fxp.w : 0; w < wins.length; w++) {
+    const win = wins[w];
+    const ctx = ids.filter((i) => i < win[0]).slice(-2).map((i) => `P| ${lines[i].t}`).join("\n");
+    const user = `${head}\n\nContext (read only):\n${ctx || "-"}\n\nLines:\n${win.map((i) => `${i}| ${lines[i].t}`).join("\n")}`;
+    const out = await chat(keys, w, FIX_SYS, user, sid, 900, `🔤 ${w + 1}/${wins.length} · `, true);
+    for (const f of guardFixes(parseFixes(out), lines, win, terms, deny)) {
+      const l = lines[f.id];
+      if (!l.o) l.o = l.t;
+      (l.fx ||= []).push({ f: f.from, t: f.to });
+      const t = rebuild(l);
+      if (t === l.t) { l.fx.pop(); continue; }
+      l.t = t; fixed++; learned.push(f);
+    }
+    await patch(sid, { lines, fxp: { sig, w: w + 1, n: fixed }, status: `🔤 Lafz theek kar raha… ${w + 1}/${wins.length}` });
+  }
+  await learnFixes(code, learned);
+  await patch(sid, { lines, fixed: true, fxp: null, status: fixed ? `🔤 ${fixed} lafz theek kiye ✓ — hare lafz par click = wapas` : "🔤 Koi ghalat lafz nahi mila ✓" });
+}
+// course ki lafz-list seekhti hai: jo fix kiya wo yaad, 3 dafa ho jaye to agli recording mein khud
+const learnFixes = (code, fixes) => fixes.length && mutate(async () => {
+  const { gloss = {} } = await get("gloss");
+  const g = (gloss[code] ||= {}), A = (g.alias ||= {}), T = (g.t ||= {});
+  for (const { from, to } of fixes) {
+    A[from] = A[from] && A[from].to === to ? { to, n: A[from].n + 1 } : { to, n: 1 };
+    (T[to.toLowerCase()] ||= { w: to, n: 0 }).n++;
+  }
+  await set({ gloss });
+});
+
 async function llm(sid, kind, keys) {
+  if (running.has(sid)) return;
+  running.add(sid);
+  try { await llmJob(sid, kind, keys); } finally { running.delete(sid); }
+}
+async function llmJob(sid, kind, keys) {
   let s = await getS(sid);
   if (!s || !(s.lines || []).length) return patch(sid, { status: "Pehle transcript banao" });
   if (s.busy) return; // do dafa click: ek hi job chale (Groq quota double na jale)
   await setJob(sid, kind);
   await patch(sid, { busy: kind });
   try {
-    if (kind === "notes" || !s.notes) await makeNotes(sid, s, keys);
+    // pehle lafz theek (notes ko sahi lafz milen); fail ho to bhi notes ban jayen
+    if (kind === "fix" || (kind === "notes" && !s.fixed && !s.recording)) {
+      try { await makeFix(sid, s, keys); } catch (e) { if (kind === "fix") throw e; }
+      s = await getS(sid);
+    }
+    if (kind === "notes" || (kind === "quiz" && !s.notes)) await makeNotes(sid, s, keys);
     if (kind === "quiz") await makeQuiz(sid, await getS(sid), keys);
   } catch (e) {
     await patch(sid, { status: "Error: " + e.message });
@@ -568,12 +697,16 @@ mutate(async () => {
 
 // ---- Install/update: v2 data migrate + meta index + toote "live" saaf ----
 async function migrate() {
-  const o = await get(["lines", "key", "keys", "index", "title", "notes", "meta", "rate", "model", "lang", "v38"]);
+  const o = await get(["lines", "key", "keys", "index", "title", "notes", "meta", "rate", "model", "lang", "v38", "v45"]);
   const up = {};
+  if (!o.v45) { // v4.5: default zabaan Roman Urdu (Urdu wale ek dafa Roman par; baad mein Settings se wapas Urdu kar sakte)
+    up.v45 = true;
+    if (!o.lang || o.lang === "ur") up.lang = "ur-roman";
+  }
   if (!o.v38) { // v3.8: 2x/Turbo par Urdu ke alfaaz badalte the — purani settings ek dafa behtar default par
     up.v38 = true;
     if (String(o.rate) === "2") up.rate = "1.5";
-    if (o.model === "whisper-large-v3-turbo" && (!o.lang || /^(ur|hi|auto)$/.test(o.lang))) up.model = "whisper-large-v3";
+    if (o.model === "whisper-large-v3-turbo" && (!o.lang || /^(ur|ur-roman|hi|auto)$/.test(o.lang))) up.model = "whisper-large-v3";
   }
   if (o.key && !o.keys) up.keys = o.key;
   let index = o.index || [];
@@ -597,10 +730,27 @@ async function migrate() {
 chrome.runtime.onInstalled.addListener(() => { mutate(migrate); cleanStale("Extension reload hui — jitna bana wo save hai"); });
 chrome.runtime.onStartup.addListener(() => cleanStale("Browser band hua — jitna bana wo save hai"));
 
+// ---- Fail hisse khud dobara (internet / Groq limit wapas aane par) — student ko yaad na rakhna pare ----
+const RETRY_DEF = { model: "whisper-large-v3", lang: "ur-roman", words: "" };
+chrome.alarms.get("pending").then((a) => a || chrome.alarms.create("pending", { periodInMinutes: 15 }));
+chrome.alarms.onAlarm.addListener(async ({ name }) => {
+  if (name !== "pending" || !navigator.onLine) return;
+  const c = await get(["meta", "keys", "parallel", "model", "lang", "words", "live"]);
+  const keys = parseKeysText(c.keys);
+  const sids = Object.values(c.meta || {}).filter((x) => x && x.failed > 0 && !x.recording).map((x) => x.sid);
+  if (!keys.length || !sids.length) return;
+  await ensureOffscreen();
+  for (const sid of sids) {
+    await patch(sid, { status: "Fail hisse khud dobara bhej raha…" });
+    chrome.runtime.sendMessage({ target: "offscreen", cmd: "retry", sid, keys, parallel: +c.parallel || 2,
+      o: { model: c.model || RETRY_DEF.model, lang: c.lang || RETRY_DEF.lang, words: c.words ?? RETRY_DEF.words } }).catch(() => {});
+  }
+});
+
 // ---- Tabs ----
 chrome.tabs.onRemoved.addListener(async (tabId) => {
   const { live = {} } = await get("live");
-  if (live[tabId]) stopSession(live[tabId]);
+  if (live[tabId]) stopSession(live[tabId], "Tab band ho gayi");
 });
 chrome.tabs.onUpdated.addListener(async (tabId, info) => {
   if (info.status !== "complete") return;
@@ -622,7 +772,15 @@ async function seek(sid, t) {
   const s = await getS(sid);
   if (!s) return;
   const tab = s.tabId && (await chrome.tabs.get(s.tabId).catch(() => null));
-  const same = tab && s.url && tab.url.split("#")[0] === s.url.split("#")[0];
+  const { live = {} } = await get("live");
+  const busy = tab && live[tab.id] && live[tab.id] !== sid; // wo tab ab doosra lecture record kar rahi — usay mat chhero
+  let same = !busy && tab && s.url && tab.url.split("#")[0] === s.url.split("#")[0];
+  if (same && s.lesson) { // iSkills: ek hi URL par doosra lecture khula ho sakta hai
+    const norm = (x) => (x || "").toLowerCase().replace(/\s+/g, " ").trim();
+    const [r] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: () =>
+      (document.querySelector(".course_watch_lesson_active")?.innerText || "").split("\n")[0].trim() }).catch(() => [{}]);
+    if (r?.result) same = norm(r.result).includes(norm(s.lesson)) || norm(s.lesson).includes(norm(r.result));
+  }
   if (!same && !s.url) return patch(sid, { status: "Wo tab ab khuli nahi — lecture dobara kholo" });
   const tabId = same ? tab.id : (await chrome.tabs.create({ url: s.url })).id;
   for (let i = 0; i < 20; i++) { // nayi tab: player ka 20s tak intezar
@@ -704,7 +862,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         await patch(msg.sid, msg.data);
         break;
       case "finished":
-        await finished(msg.sid, msg.status, msg.failed);
+        await finished(msg.sid, msg.status, msg.failed, msg);
         break;
       case "addLines": // dobara bheje gaye chunk ki lines sahi jagah jodo
         await mutate(async () => {
@@ -725,12 +883,56 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         await patch(msg.sid, { failed: msg.failed, status: msg.status });
         await maybeCloseOffscreen();
         break;
+      case "edit": await mutate(async () => { // lecture ka number/naam theek karo; agle lecture ka andaza asli data se
+        const s = await getS(msg.sid); if (!s) return;
+        const n = { ...s };
+        for (const k of ["title", "lec", "course", "code"]) if (msg[k] != null) n[k] = msg[k];
+        const { meta = {}, lecs = {} } = await get(["meta", "lecs"]);
+        const all = Object.values({ ...meta, [n.sid]: n }).filter((x) => x && x.code === n.code);
+        await save(n, { lecs: { ...lecs, [n.code]: Math.max(0, ...all.map((x) => x.lec || 0)) } });
+      }); break;
+      case "unfix": await mutate(async () => { // ek fix wapas + is course mein aainda kabhi nahi
+        const s = await getS(msg.sid);
+        const l = s && (s.lines || []).find((x) => x && x.t && `${x.c}@${x.s}` === msg.key);
+        const f = l && l.fx && l.fx[msg.k];
+        if (!f || f.off) return;
+        f.off = 1; l.t = rebuild(l);
+        const { gloss = {} } = await get("gloss");
+        const g = (gloss[s.code || "-"] ||= {});
+        (g.deny ||= {})[`${f.f}→${f.t}`] = 1;
+        if (g.alias && g.alias[f.f] && g.alias[f.f].to === f.t) delete g.alias[f.f];
+        await save({ ...s }, { gloss });
+      }); break;
+      case "unfixAll": await mutate(async () => {
+        const s = await getS(msg.sid); if (!s) return;
+        for (const l of s.lines || []) if (l && l.o) { l.t = l.o; delete l.o; delete l.fx; }
+        await save({ ...s, fixed: false });
+      }); break;
       case "llm":
         keepAlive(() => llm(msg.sid, msg.kind, msg.keys));
         break;
       case "delete":
         await del(msg.sid);
         break;
+      case "restore": { // backup file: jo lecture pehle se hai usay mat chhero, naye jodo
+        let added = 0, skipped = 0;
+        await mutate(async () => {
+          const d = msg.data || {}, { index = [], meta = {}, lecs = {} } = await get(["index", "meta", "lecs"]);
+          const up = {};
+          for (const [sid, s] of Object.entries(d.sessions || {})) {
+            if (!s || typeof s !== "object" || index.includes(sid) || (await getS(sid))) { skipped++; continue; }
+            up[K(sid)] = { ...s, sid, recording: false, stopping: false, busy: "" };
+            meta[sid] = metaOf(up[K(sid)]);
+            index.push(sid);
+            added++;
+          }
+          for (const [c, n] of Object.entries(d.lecs || {})) lecs[c] = Math.max(lecs[c] || 0, +n || 0);
+          index.sort((a, b) => ((up[K(b)] || meta[b] || {}).created || 0) - ((up[K(a)] || meta[a] || {}).created || 0));
+          await set({ ...up, index, meta, lecs });
+        });
+        reply({ added, skipped });
+        return;
+      }
       case "seek":
         await seek(msg.sid, msg.t);
         break;

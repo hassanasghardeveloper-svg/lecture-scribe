@@ -1,7 +1,7 @@
 // Lecture Scribe — popup (shared.js se: K, two, ts, lineTxt, GROQ, LLM)
 const $ = (id) => document.getElementById(id);
 const store = chrome.storage.local;
-const DEF = { rate: "1.5", onend: "stop", lang: "ur", model: "whisper-large-v3", chunk: "120", parallel: "2",
+const DEF = { rate: "1.5", onend: "stop", lang: "ur-roman", model: "whisper-large-v3", chunk: "120", parallel: "2",
   course: "", code: "LEC", words: "" };
 const FIELDS = Object.keys(DEF);
 const KNOWN = {}; // course -> file code
@@ -34,8 +34,16 @@ const codeFor = (course) => {
   const w = name.replace(/[^A-Za-z0-9 ]/g, " ").split(/\s+/).filter(Boolean);
   return (w.length > 1 ? w.slice(0, 3).map((x) => x[0]).join("") : (w[0] || "LEC").slice(0, 3)).toUpperCase();
 };
+// Groq/Chrome ki English ghaltiyan -> aam zabaan + agla qadam
+const friendly = (m = "") =>
+  /429|rate.?limit/i.test(m) ? "Groq ki limit poori ho gayi — thora ruko (ya Settings mein doosre account ki key daalo). Audio mehfooz hai, baad mein \"Dobara\" dabao."
+  : /401|invalid.?api|ghalat/i.test(m) ? "Groq key ghalat hai — Settings mein dobara paste karo."
+  : /fetch|network|internet|Failed to fetch/i.test(m) ? "Internet nahi mila — connection check karo, phir \"Dobara\" dabao."
+  : /413|too large/i.test(m) ? "Audio hissa bohat bara tha — Settings mein Chunk size 1 min karo."
+  : m.replace(/^Error:\s*/, "");
 let toastT;
-const toast = (t) => { $("toast").textContent = t; $("toast").classList.add("show"); clearTimeout(toastT); toastT = setTimeout(() => $("toast").classList.remove("show"), 1600); };
+const toast = (t) => { $("toast").textContent = t; $("toast").classList.add("show"); clearTimeout(toastT); toastT = setTimeout(() => $("toast").classList.remove("show"), Math.max(2200, t.length * 60)); };
+const hideToast = () => { clearTimeout(toastT); $("toast").classList.remove("show"); };
 const send = (m) => chrome.runtime.sendMessage({ target: "bg", ...m });
 
 // iSkills watch page se course + lecture ka naam (tab title mein sirf "SEBT 15 | Watch" hota hai)
@@ -185,15 +193,40 @@ function inline(node, text) {
     else node.append(p);
   });
 }
+// flashcard: mouse ya keyboard (Enter/Space) se jawab khulta hai
+function flip(c) {
+  c.tabIndex = 0;
+  c.setAttribute("role", "button");
+  c.setAttribute("aria-expanded", "false");
+  const open = () => { if (c.classList.contains("open")) return; c.classList.add("open"); c.setAttribute("aria-expanded", "true"); c.removeAttribute("role"); };
+  c.onclick = open;
+  c.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } };
+}
 function md(src, m, cards) {
   const box = el("div", "md");
   const q = !!m || !cards;
-  let list = null, card = null;
+  let list = null, card = null, spoil = null, spoilA = null;
   for (const raw of src.split("\n")) {
     const line = raw.trimEnd();
     if (m && line && !m(line)) continue;
-    const qm = !q && line.match(/^\s*(?:[-*]\s*)?(?:\d+[.)]\s*)?(?:\*\*)?(?:Q|Sawal)\s*\d*\s*[:.)]\s*(?:\*\*)?\s*(.*)$/i);
-    const am = !q && line.match(/^\s*(?:[-*]\s*)?(?:\d+[.)]\s*)?(?:\*\*)?(?:A|Jawab)\s*\d*\s*[:.)]\s*(?:\*\*)?\s*(.*)$/i);
+    // Sirf "Q:" / "A:" (bara harf, colon) — warna MCQ ka option "a)" ghalti se flashcard ka jawab ban jata tha
+    const qm = !q && line.match(/^\s*(?:[-*]\s*)?(?:\d+[.)]\s*)?(?:\*\*)?(?:Q|[Ss]awal)\s*\d*\s*:\s*(?:\*\*)?\s*(.+)$/);
+    const am = !q && line.match(/^\s*(?:[-*]\s*)?(?:\*\*)?(?:A|[Jj]awab)\s*\d*\s*:\s*(?:\*\*)?\s*(.+)$/);
+    // MCQ ki "Jawab:" list — seedha na dikhao, chhupa card banao
+    const keyHead = !q && /^\s*(?:#+\s*)?(?:\*\*)?(?:[Jj]awab(?:aat)?|[Aa]nswers?)(?:\s*key)?\s*:?\s*(?:\*\*)?\s*:?\s*$/.test(line);
+    if (keyHead) {
+      list = null;
+      spoil = el("div", "card");
+      spoil.append(el("div", "q", "MCQ ke jawab"), (spoilA = el("div", "a")), el("div", "hint", "Jawab dekhne ke liye click karo"));
+      flip(spoil);
+      box.append(spoil);
+      card = null;
+      continue;
+    }
+    if (spoil) {
+      if (!line.trim() || /^#/.test(line)) spoil = null;
+      else { const d = el("div"); inline(d, line.replace(/^\s*[-*]\s*/, "")); spoilA.append(d); continue; }
+    }
     if (qm) {
       list = null;
       card = el("div", "card");
@@ -201,11 +234,15 @@ function md(src, m, cards) {
       box.append(card);
       continue;
     }
+    if (am && !card) { // jawab bina sawal ke (e.g. "Jawab: 1-b, 2-c") — chhupa card
+      const c = el("div", "card"), a = el("div", "a"); inline(a, am[1]);
+      c.append(el("div", "q", "Jawab"), a, el("div", "hint", "Jawab dekhne ke liye click karo"));
+      flip(c); box.append(c); continue;
+    }
     if (am && card) {
       const a = el("div", "a"); inline(a, am[1]);
       card.append(a, el("div", "hint", "Jawab dekhne ke liye click karo"));
-      const c = card;
-      c.onclick = () => c.classList.add("open");
+      flip(card);
       card = null;
       continue;
     }
@@ -217,15 +254,19 @@ function md(src, m, cards) {
       const c = el("div", "card"), qq = el("div", "q"), a = el("div", "a");
       inline(qq, row[1].trim()); inline(a, row[2].trim());
       c.append(qq, a, el("div", "hint", "Jawab dekhne ke liye click karo"));
-      c.onclick = () => c.classList.add("open");
+      flip(c);
       box.append(c);
       continue;
     }
     card = null;
     const h = line.match(/^(#{1,4})\s+(.*)/);
-    const li = line.match(/^\s*(?:[-*•]|\d+[.)])\s+(.*)/);
+    const li = line.match(/^\s*([-*•]|\d+[.)])\s+(.*)/);
     if (h) { list = null; const e = el("h" + Math.min(3, h[1].length)); inline(e, h[2]); box.append(e); }
-    else if (li) { if (!list) box.append((list = el("ul"))); const e = el("li"); inline(e, li[1]); list.append(e); }
+    else if (li) {
+      const tag = /\d/.test(li[1]) ? "OL" : "UL";
+      if (!list || list.tagName !== tag) box.append((list = el(tag.toLowerCase())));
+      const e = el("li"); inline(e, li[2]); list.append(e);
+    }
     else if (line.trim() && !/^\|?[-:| ]+\|?$/.test(line)) { list = null; const e = el("p"); inline(e, line.replace(/^\||\|$/g, "").replace(/\s*\|\s*/g, " · ")); box.append(e); }
     else list = null;
   }
@@ -234,10 +275,12 @@ function md(src, m, cards) {
 
 // ---------- views ----------
 function show(v) {
+  hideToast();
   ["vMain", "vLib", "vSet"].forEach((x) => ($(x).hidden = x !== v));
   $("goLib").classList.toggle("on", v === "vLib");
   $("goSet").classList.toggle("on", v === "vSet");
   if (v === "vLib") renderLib();
+  if (v === "vSet") checkKeys();
   if (v === "vMain") { painted = ""; render(); }
 }
 $("goLib").onclick = () => show($("vLib").hidden ? "vLib" : "vMain");
@@ -284,12 +327,26 @@ async function render() {
   $("retry").hidden = !failed;
   $("retryLabel").textContent = `${failed} fail — Dobara`;
 
-  const err = s && (/^Error|ERROR|401|ghalat/.test(s.status || "") ? s.status : /ERROR|401|ghalat/.test(mt.note || "") ? mt.note : "");
-  $("err").hidden = !err;
-  $("errText").textContent = err || "";
+  const isErr = (t) => /^Error|ERROR|401|ghalat/.test(t || "");
+  const err = s && (isErr(s.status) ? s.status : /ERROR|401|ghalat/.test(mt.note || "") ? mt.note : "");
+  const shown = err ? friendly(err) : startErr;
+  const errKey = (s?.sid || "") + "|" + (err || startErr);
+  $("err").hidden = !shown || errClosed === errKey;
+  $("errText").textContent = shown || "";
+  $("errText").title = err || ""; // asli English ghalti hover par
+  $("errX").onclick = () => { errClosed = errKey; $("err").hidden = true; };
+  // recording ke ilawa jo bhi status (retry ka nateeja, ruk gayi, notes adhoore) — chhupao mat
+  const st = s && !s.recording && !isErr(s.status) && s.status && !/^Done/.test(s.status) ? s.status : "";
+  $("note").hidden = !st;
+  $("note").textContent = st;
+  $("note").classList.toggle("warn", /fail|ruk|nahi|adhoor|beech/i.test(st));
+  if (retryBusy && s?.sid === retryBusy.sid && s.status !== retryBusy.st && !/^Dobara: (?!\d+ theek)/.test(s.status || "")) retryBusy = null;
+  $("retry").disabled = !!retryBusy;
+  if (retryBusy) $("retryLabel").textContent = "Bhej raha…";
   renderReader(s);
 }
 
+let errClosed = "", retryBusy = null, startErr = "";
 function crumb(parts) {
   $("kicker").replaceChildren(...parts.filter(Boolean));
 }
@@ -303,6 +360,7 @@ function heroRec(s, m = {}) {
   $("recIcon").firstChild.setAttribute("href", "#i-stop");
   $("retry").hidden = true;
   $("cap").hidden = true;
+  $("fresh").hidden = true;
   const lec = lecTag(s) ? el("span", "lecno ro", lecTag(s)) : null;
   crumb([lec, el("span", "course", s.course || "")]);
   $("title").textContent = s.title;
@@ -318,8 +376,8 @@ function heroRec(s, m = {}) {
     if (m.waiting) st.push(el("span", "warn", `Agle lecture ka intezar ${m.waiting}s`));
     else if (m.paused) st.push(el("span", "warn", "Video paused hai"));
     else if (m.eta) { const e = el("span"); e.append(el("b", null, `~${m.eta} min`), " baqi"); st.push(e); }
-    st.push(el("span", null, `${s.rate || 2}x`));
-    if (m.failed) st.push(el("span", "warn", `${m.failed} hisse fail`));
+    st.push(el("span", null, `${s.rate || DEF.rate}x`));
+    if (m.failed) st.push(el("span", "warn", `${m.failed} ${m.failed === 1 ? "hissa" : "hisse"} fail`));
   }
   if (m.note && !/ERROR|401/.test(m.note)) st.push(el("span", "warn", m.note));
   $("stats").replaceChildren(...st);
@@ -328,20 +386,29 @@ function heroRec(s, m = {}) {
 function heroIdle(b) {
   delete document.body.dataset.rec;
   $("rec").disabled = false;
-  $("recLabel").textContent = "Start recording";
-  $("recIcon").firstChild.setAttribute("href", "#i-rec");
+  const again = doneHere(), full = again && isComplete(cur);
+  $("recLabel").textContent = full ? "Poora ban chuka — Notes dekho" : again ? "Resume — isi mein aage jodo" : "Start recording";
+  $("rec").title = full ? "Ye lecture aakhir tak transcribe ho chuka hai" : again ? "Pehle wala transcript rahega; nayi lines video ke time ke hisaab se usi mein judengi" : "";
+  $("fresh").hidden = !again;
+  if (!(armedAt && Date.now() - armedAt < 4000)) $("fresh").textContent = full ? "Dobara record" : "Naya";
+  $("recIcon").firstChild.setAttribute("href", full ? "#i-doc" : "#i-rec");
   $("prog").hidden = true;
   $("cap").hidden = !isYT();
-  const course = page?.course || b.course || DEF.course;
-  const code = page?.course ? codeFor(page.course) : b.code || DEF.code;
-  const next = page?.lec || ((b.lecs || {})[code] || 0) + 1;
-  const sig = course + "|" + next;
+  // ye lecture pehle se bana hai: uska apna number/course dikhao (agle lecture ka andaza nahi)
+  const course = again ? cur.course || page?.course || DEF.course : page?.course || b.course || DEF.course;
+  const code = again ? cur.code : page?.course ? codeFor(page.course) : b.code || DEF.code;
+  const next = again ? cur.lec || 1 : page?.lec || ((b.lecs || {})[code] || 0) + 1;
+  const sig = (again ? cur.sid : "") + "|" + course + "|" + next;
   if ($("kicker").dataset.sig !== sig || !$("lecIn")) {
     const box = el("span", "lecno", "L");
     const inp = el("input");
     inp.id = "lecIn"; inp.type = "number"; inp.min = "1"; inp.value = next;
     inp.setAttribute("aria-label", "Lecture number");
-    inp.title = "Lecture number — chaho to badlo";
+    inp.title = again ? "Is lecture ka number — ghalat ho to yahin badlo" : "Lecture number — chaho to badlo";
+    if (again) inp.onchange = () => { // bane hue lecture ka number theek karo (Library aur file naam mein bhi)
+      const n = parseInt(inp.value, 10);
+      if (n >= 1 && cur && n !== cur.lec) { send({ cmd: "edit", sid: cur.sid, lec: n }); toast(`Lecture number L${n} kar diya`); }
+    };
     box.append(inp);
     crumb([box, el("span", "course", course)]);
     $("kicker").dataset.sig = sig;
@@ -365,7 +432,7 @@ function renderReader(s) {
   const tl = translit[q];
   const lines = s?.lines || [];
   const n = lines.filter(isLine).length;
-  document.querySelectorAll(".tab").forEach((t) => t.setAttribute("aria-selected", String(t.dataset.v === mode)));
+  document.querySelectorAll(".tab").forEach((t) => { const on = t.dataset.v === mode; t.setAttribute("aria-selected", String(on)); t.tabIndex = on ? 0 : -1; if (on) $("pane").setAttribute("aria-labelledby", t.id); });
   document.querySelector(".foot").hidden = !s; // khaali screen par bekaar buttons na dikhein
   $("hasN").hidden = !s?.notes;
   $("hasQ").hidden = !s?.quiz;
@@ -376,9 +443,14 @@ function renderReader(s) {
   $("srt").disabled = !lines.some((l) => l.t && l.s != null);
   $("regen").hidden = mode === "t" || !text || !!s?.recording;
   $("regen").disabled = !!s?.busy;
-  $("count").textContent = s ? `${[lecTag(s), n + " lines"].filter(Boolean).join(" · ")}` : "";
+  const nfx = lines.reduce((k, l) => k + ((l && l.fx) || []).filter((f) => !f.off).length, 0);
+  $("count").textContent = s ? `${[lecTag(s), n + " lines", nfx ? nfx + " lafz theek" : ""].filter(Boolean).join(" · ")}` : "";
+  $("fix").hidden = mode !== "t" || !n || !!s?.recording || lines.some((l) => typeof l === "string");
+  $("fix").disabled = !!s?.busy;
+  $("fixLabel").textContent = s?.busy === "fix" ? "Theek ho raha…" : s?.fixed ? (showOrig ? "Theek wala" : "Asal") : "Lafz theek";
+  $("fix").title = s?.fixed ? "Groq ke theek kiye lafz / Whisper ka asal text — dono dekh sakte ho" : "Ghalat sune English lafz (jaise ٹیپیٹر → chapter) Groq se theek karwao. Har lafz click se wapas.";
 
-  const key = [s?.sid, mode, q, JSON.stringify(tl || ""), lines.length, s?.notes?.length, s?.quiz?.length, s?.busy, s?.busy && s.status, s?.recording].join("|");
+  const key = [s?.sid, mode, q, JSON.stringify(tl || ""), lines.length, s?.notes?.length, s?.quiz?.length, s?.busy, s?.busy && s.status, s?.recording, nfx, s?.fixed, showOrig].join("|");
   if (key === painted) return;
   painted = key;
   const pane = $("pane");
@@ -410,7 +482,8 @@ function renderReader(s) {
         } else t = el("span", "ts", stamp);
         const tx = el("div", "tx" + (/[؀-ۿ]/.test(txt) ? "" : " lat") + (l.low ? " low" : ""));
         if (l.low) tx.title = "Whisper ko is line par shak hai — video se mila lo";
-        hl(tx, txt, ranges);
+        if (!q && !showOrig && l.fx && l.fx.some((f) => !f.off)) fxRender(tx, l, s.sid);
+        else hl(tx, showOrig && l.o ? l.o : txt, ranges);
         row.append(t, tx);
         body.append(row);
       }
@@ -442,7 +515,7 @@ function renderReader(s) {
   hitIdx = -1;
   $("sbar").hidden = !q || !s;
   if (q && s) {
-    const info = [`${hitEls.length} mile`];
+    const info = [`${hitEls.length} nateeje`];
     if (tl === "pending") info.push("Urdu mein bhi dhoond raha…");
     else if (Array.isArray(tl) && tl.length) info.push("Urdu: " + tl.join(" / "));
     $("sinfo").textContent = info.join(" · ");
@@ -452,43 +525,86 @@ function renderReader(s) {
 }
 
 document.querySelectorAll(".tab").forEach((t) => (t.onclick = () => { mode = t.dataset.v; $("pane").scrollTop = 0; render(); }));
+// tabs: ← → Home End (WAI-ARIA tabs)
+document.querySelector("[role=tablist]").onkeydown = (e) => {
+  const ts = [...document.querySelectorAll(".tab")], i = ts.findIndex((t) => t.dataset.v === mode);
+  const j = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: ts.length - 1 }[e.key];
+  if (j == null) return;
+  e.preventDefault();
+  const t = ts[(j + ts.length) % ts.length];
+  t.click(); t.focus();
+};
 $("q").oninput = () => render();
 $("q").onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); jump(e.shiftKey ? -1 : 1); } else if (e.key === "Escape" && $("q").value) { e.preventDefault(); $("q").value = ""; render(); } };
 $("next").onclick = () => jump(1);
 $("prev").onclick = () => jump(-1);
 
 // ---------- actions ----------
+// jo transcript dikh raha hai kya wo isi tab ka lecture hai (aur kuch bana hua hai)?
+const doneHere = () => cur && !cur.recording && (cur.lines || []).some((l) => l.t) &&
+  (page?.lesson ? [cur.lesson, cur.title].includes(page.lesson) || cur.title === page.title : cur.url === tab.url);
+// poora bana: video aakhir tak chali, ya aakhri line video ke aakhri minute mein — aur koi hissa fail nahi
+// tab mein chal rahi lecture video ki lambai (sec) — sab frames mein sab se lambi video
+let vidDur = 0;
+const probeDur = () => chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, func: () =>
+  Math.max(0, ...[...document.querySelectorAll("video")].map((v) => v.duration).filter((d) => isFinite(d) && d > 60)) })
+  .then((r) => Math.max(0, ...r.map((x) => x.result || 0))).catch(() => 0);
+const isComplete = (s) => {
+  if (!s || s.failed > 0) return false;
+  const end = Math.max(0, ...(s.lines || []).filter((l) => l && l.t && l.s != null).map((l) => l.e || l.s));
+  const dur = s.dur || vidDur; // purane lectures: tab ki video ki lambai se
+  return !!s.ended || (dur > 0 && end >= dur - 60);
+};
+let fresh = false; // "Naya" dabaya — resume nahi
+$("fresh").onclick = () => {
+  if (!(armedAt && Date.now() - armedAt < 4000)) {
+    armedAt = Date.now();
+    $("fresh").textContent = "Pakka naya? Dabao";
+    setTimeout(() => { if (Date.now() - armedAt >= 3900) $("fresh").textContent = isComplete(cur) ? "Dobara record" : "Naya"; }, 4000);
+    return;
+  }
+  fresh = true;
+  $("rec").click();
+};
 $("rec").onclick = async () => {
   if (cur?.recording) return send({ cmd: "stop", sid: cur.sid });
+  if (!fresh && doneHere() && isComplete(cur)) { mode = "n"; painted = ""; return render(); } // poora bana: notes kholo
   const keys = parseKeys();
-  if (!keys.length) { show("vSet"); $("keys").focus(); return toast("Pehle Groq API key daalo"); }
+  if (!keys.length) return askKey();
   const c = await store.get([...FIELDS, "mute"]);
   FIELDS.forEach((f) => (c[f] = c[f] || DEF[f]));
   page = (await readPage()) || page; // lecture badal gaya ho to taaza naam
   const course = page?.course || c.course;
   const code = page?.course ? codeFor(page.course) : c.code;
   const lec = Math.max(1, parseInt($("lecIn")?.value, 10) || page?.lec || 1);
-  // ye lecture pehle se transcribe ho chuka? to dobara record se pehle ek aur click
-  const done = cur && !cur.recording && (cur.lines || []).some((l) => l.t) &&
-    (page?.lesson ? [cur.lesson, cur.title].includes(page.lesson) || cur.title === page.title : cur.url === tab.url);
-  if (done && !(armedAt && Date.now() - armedAt < 4000)) {
-    armedAt = Date.now();
-    return toast("Ye lecture pehle se bana hai — dobara ke liye phir dabao");
-  }
+  // ye lecture pehle se (poora ya aadha) bana hai: Start = usi mein aage jodo; "Naya" = alag transcript
+  const resume = doneHere() && !fresh ? cur.sid : null;
+  fresh = false;
   armedAt = 0;
+  startErr = "";
   mode = "t";
   $("q").value = "";
+  const { gloss = {} } = await store.get("gloss"), g = gloss[code || "-"] || {};
+  const title = page?.title || cleanTitle(tab.title);
   try {
+    $("rec").disabled = true; // jawab aane tak dobara click nahi
     const streamId = await chrome.tabCapture.getMediaStreamId({ targetTabId: tab.id });
     const r = await send({
-      cmd: "start", streamId, tabId: tab.id, title: page?.title || cleanTitle(tab.title), lesson: page?.lesson || "", url: tab.url, keys,
-      course, code, lec, words: c.words.trim(), lang: c.lang, model: c.model,
-      rate: +c.rate, chunkSec: +c.chunk, mute: !!c.mute, parallel: +c.parallel, playlist: c.onend === "next",
+      cmd: "start", streamId, tabId: tab.id, title, lesson: page?.lesson || "", url: tab.url, keys,
+      course, code, lec, lang: c.lang, alias: trustedAlias(g),
+      // khud likhe lafz + title + course mein seekhe hue — Whisper prompt mein (budget offscreen karta hai)
+      words: topTerms(g, { words: c.words.trim(), title, lesson: page?.lesson }, 40).join(", "), model: c.model,
+      rate: +c.rate, chunkSec: +c.chunk, mute: !!c.mute, parallel: +c.parallel, playlist: c.onend === "next", resume,
     });
+    if (resume && !r?.error) toast("Purane transcript mein aage jud raha — video jahan ruki thi wahan le ja raha");
+    $("rec").disabled = false;
     if (r?.error) toast(r.error);
   } catch (e) {
+    $("rec").disabled = false;
     $("err").hidden = false;
-    $("errText").textContent = /active stream|already/i.test(e.message) ? "Ye tab pehle se record ho rahi hai." : "Recording shuru nahi hui: " + e.message;
+    startErr = /active stream/i.test(e.message) ? "Ye tab pehle se record ho rahi hai." : "Recording shuru nahi hui: " + friendly(e.message);
+    errClosed = "";
+    render();
   }
 };
 
@@ -509,20 +625,51 @@ $("retry").onclick = async () => {
   const keys = parseKeys();
   if (!keys.length) return toast("Pehle Groq API key daalo");
   if (!cur) return;
+  if (retryBusy) return;
   const c = await store.get(["parallel", "model", "lang", "words"]);
+  retryBusy = { sid: cur.sid, st: cur.status };
   $("retry").disabled = true;
+  $("retryLabel").textContent = "Bhej raha…";
+  toast("Fail hisse dobara bhej raha…");
   await send({ cmd: "retry", sid: cur.sid, keys, parallel: +(c.parallel || DEF.parallel),
     o: { model: c.model || DEF.model, lang: c.lang || DEF.lang, words: (c.words || DEF.words).trim() } });
-  $("retry").disabled = false;
-  toast("Dobara bhej raha…");
 };
 
 
+// key nahi: Settings kholo, key wala dabba saamne laao
+function askKey() {
+  firstRun = true;
+  show("vSet");
+  $("keyBox").scrollIntoView({ block: "start" });
+  $("keys").focus();
+  toast("Shuru karne ke liye free Groq key paste karo — link dabbe ke neeche");
+}
+let showOrig = false;
+// theek kiya lafz hara (dotted) — click = wapas, aur is course mein dobara nahi lagega
+function fxRender(node, l, sid) {
+  let pos = 0;
+  l.fx.forEach((f, k) => {
+    if (f.off) return;
+    const i = l.t.indexOf(f.t, pos);
+    if (i < 0) return;
+    node.append(l.t.slice(pos, i));
+    const b = el("button", "fx", f.t);
+    b.title = `Pehle "${f.f}" tha — wapas karne ke liye click`;
+    b.onclick = (e) => { e.stopPropagation(); send({ cmd: "unfix", sid, key: `${l.c}@${l.s}`, k }); toast(`"${f.f}" wapas — is course mein ye badlaao dobara nahi hoga`); };
+    node.append(b);
+    pos = i + f.t.length;
+  });
+  node.append(l.t.slice(pos));
+}
+$("fix").onclick = () => {
+  if (cur?.fixed) { showOrig = !showOrig; painted = ""; render(); return; }
+  llm("fix");
+};
 async function llm(kind) {
   const keys = parseKeys();
   if (!keys.length) return toast("Pehle Groq API key daalo");
   if (!cur) return;
-  mode = kind === "notes" ? "n" : "q";
+  mode = { notes: "n", quiz: "q", fix: "t" }[kind];
   await send({ cmd: "llm", kind, sid: cur.sid, keys });
 }
 $("regen").onclick = () => llm(mode === "n" ? "notes" : "quiz");
@@ -596,11 +743,16 @@ async function renderLib() {
       del.title = "Delete";
       del.setAttribute("aria-label", "Delete " + s.title);
       del.disabled = !!s.recording;
+      if (s.recording) del.title = "Recording chal rahi hai — pehle band karo";
       del.onclick = () => {
         if (!del.classList.contains("armed")) {
+          document.querySelectorAll(".del.armed").forEach((d) => d.disarm && d.disarm());
           del.classList.add("armed");
+          del.textContent = "Pakka? Dabao"; // button khud batata hai — toast par depend nahi
+          del.setAttribute("aria-label", "Pakka delete karna hai? Dobara dabao: " + s.title);
           toast("Delete karne ke liye dobara dabao");
-          setTimeout(() => del.classList.remove("armed"), 3000);
+          del.disarm = () => { clearTimeout(del.t); del.classList.remove("armed"); del.replaceChildren(svg("i-trash")); del.setAttribute("aria-label", "Delete " + s.title); };
+          del.t = setTimeout(del.disarm, 3000);
           return;
         }
         send({ cmd: "delete", sid: s.sid });
@@ -611,6 +763,30 @@ async function renderLib() {
   }
   $("lib").replaceChildren(...out);
 }
+// ---------- Backup / Restore (extension hatane par data mit jata hai) ----------
+$("bak").onclick = async () => {
+  const all = await store.get(null);
+  const data = { app: "lecture-scribe", v: 1, at: new Date().toISOString(), index: all.index || [], lecs: all.lecs || {}, sessions: {} };
+  for (const sid of data.index) if (all["s:" + sid]) data.sessions[sid] = { ...all["s:" + sid], busy: "", recording: false };
+  const a = el("a");
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: "application/json" }));
+  a.download = `LectureScribe-backup-${new Date().toISOString().slice(0, 10)}.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  toast(`${Object.keys(data.sessions).length} lectures ka backup ban gaya`);
+};
+$("rst").onclick = () => $("rstFile").click();
+$("rstFile").onchange = async () => {
+  const f = $("rstFile").files[0];
+  $("rstFile").value = "";
+  if (!f) return;
+  try {
+    const d = JSON.parse(await f.text());
+    if (d.app !== "lecture-scribe" || !d.sessions) throw new Error("x");
+    const r = await send({ cmd: "restore", data: d });
+    toast(r?.added != null ? `${r.added} lectures wapas aa gaye${r.skipped ? ` (${r.skipped} pehle se the)` : ""}` : "Restore nahi hua");
+  } catch (e) { toast("Ye Lecture Scribe ki backup file nahi lagti"); }
+};
 let lqT;
 $("lq").oninput = () => { clearTimeout(lqT); lqT = setTimeout(renderLib, 300); };
 
@@ -624,17 +800,39 @@ async function loadSettings() {
 }
 const fnEx = () => ($("fnEx").textContent = `${$("code").value || "LEC"}-L5-Lecture title.txt`);
 // chalti recording ko bhi nayi settings bhejo (speed/awaaz foran, baqi agle hisse se)
-async function pushLive() {
+async function pushLive(quiet) {
   const c = await store.get([...FIELDS, "mute"]);
   FIELDS.forEach((f) => (c[f] = c[f] || DEF[f]));
   await send({ cmd: "settings", o: { rate: +c.rate, lang: c.lang, model: c.model, words: c.words.trim(),
     chunkSec: +c.chunk, parallel: +c.parallel, playlist: c.onend === "next", mute: !!c.mute, keys: parseKeys() } }).catch(() => null);
   const { live = {} } = await store.get("live");
-  toast(Object.keys(live).length ? "Saved — chalti recording par bhi laga" : "Saved");
+  if (!quiet) toast(Object.keys(live).length ? "Saved — chalti recording par bhi laga" : "Saved");
 }
 FIELDS.forEach((f) => $(f).addEventListener("change", async () => { await store.set({ [f]: $(f).value.trim() || DEF[f] }); fnEx(); pushLive(); }));
 $("code").addEventListener("input", fnEx);
-$("keys").addEventListener("change", async () => { await store.set({ keys: $("keys").value }); pushLive(); });
+// Key: paste karte hi save (popup band ho jaye to bhi) + Groq se check: theek / ghalat / internet
+let keyT, firstRun = false;
+async function checkKeys() {
+  const st = $("keyStat"), raw = $("keys").value.trim(), keys = parseKeys();
+  st.className = "fhint";
+  if (!raw) return (st.textContent = "");
+  if (!keys.length) { st.className = "fhint bad"; return (st.textContent = "✗ Ye key poori nahi lagti — gsk_ se shuru hoti hai, poori copy karo"); }
+  st.textContent = "Check ho raha…";
+  const res = await Promise.all(keys.map((k) => fetch(`${GROQ}/models`, { headers: { Authorization: `Bearer ${k}` }, signal: AbortSignal.timeout(10000) })
+    .then((r) => (r.ok ? "ok" : r.status === 401 ? "bad" : "lim")).catch(() => "net")));
+  const n = (x) => res.filter((r) => r === x).length;
+  if (n("ok") === keys.length || (n("ok") && !n("bad"))) {
+    st.className = "fhint ok";
+    st.textContent = keys.length > 1 ? `✓ ${n("ok")} keys theek hain` : "✓ Key theek hai";
+    if (firstRun) { firstRun = false; page = await readPage(); toast("Key mil gayi ✓ — ab lecture chalao aur Start dabao"); show("vMain"); }
+  } else if (n("bad")) { st.className = "fhint bad"; st.textContent = `✗ ${n("bad") > 1 ? n("bad") + " keys" : "Key"} ghalat hai — Groq se dobara copy karo`; }
+  else if (n("net")) st.textContent = "Internet nahi mila — key save hai, baad mein check hogi";
+  else st.textContent = "Key save hai (Groq abhi limit par hai)";
+}
+$("keys").addEventListener("input", () => {
+  clearTimeout(keyT);
+  keyT = setTimeout(async () => { await store.set({ keys: $("keys").value }); pushLive(true); checkKeys(); }, 400);
+});
 $("mute").addEventListener("change", async () => { await store.set({ mute: $("mute").checked }); pushLive(); });
 
 // ---------- boot ----------
@@ -653,8 +851,9 @@ chrome.tabs.query({ active: true, currentWindow: true }).then(async ([t]) => {
   await loadSettings();
   const { live = {}, view, keys } = await store.get(["live", "view", "keys"]);
   if (live[tab.id] && view !== live[tab.id]) await store.set({ view: live[tab.id] });
-  if (!keys) { show("vSet"); return toast("Shuru karne ke liye Groq key daalo"); }
+  if (!keys) return askKey();
   page = await readPage();
+  vidDur = await probeDur();
   // Isi lecture/page ka transcript dikhao; doosre lecture ka purana transcript yahan confuse karta hai
   if (!live[tab.id]) {
     const { index = [], meta = {} } = await store.get(["index", "meta"]);
