@@ -1,17 +1,30 @@
-LECTURE SCRIBE v1.3 — Chrome extension
+LECTURE SCRIBE v1.4 — Chrome / Edge extension
 Made by Hassan Asghar
 Online lecture ki video tez speed (1.5x) par record karke Urdu / Hindi / English transcript,
 notes aur quiz banata hai. Groq Whisper (free) use karta hai.
 
 =====================================================================
-INSTALL (2 minute)
+INSTALL (2 minute) — Chrome ya Microsoft Edge
 =====================================================================
-1. Ye zip kahin unzip karo (right click -> Extract All). Folder "LectureScribe" banega. Folder ko delete mat karna.
-2. Chrome mein kholo:  chrome://extensions
-3. Upar right mein "Developer mode" ON karo.
-4. "Load unpacked" dabao aur "LectureScribe" folder chuno (zip nahi, unzip wala folder).
-   Purana version laga hai? Pehle usay Remove karo, phir naya Load unpacked.
-5. Puzzle (🧩) icon se Lecture Scribe ko pin kar lo.
+ZAROORI: pehle zip ko UNZIP karo. Zip seedha load nahi hoti.
+1. Zip par right click -> "Extract All" -> Extract. Folder "LectureScribe" banega.
+   Is folder ko delete ya move mat karna (extension isi se chalti hai).
+
+CHROME:
+2. Address bar mein likho:  chrome://extensions   aur Enter.
+3. Upar RIGHT corner mein "Developer mode" ON karo.
+4. Upar left "Load unpacked" dabao -> "LectureScribe" folder chuno -> "Select Folder".
+5. Puzzle (🧩) icon -> Lecture Scribe ke saath pin (📌) dabao.
+
+MICROSOFT EDGE:
+2. Address bar mein likho:  edge://extensions   aur Enter.
+3. LEFT side (neeche) "Developer mode" ON karo.
+4. Upar "Load unpacked" dabao -> "LectureScribe" folder chuno -> "Select Folder".
+5. Puzzle (🧩) icon -> Lecture Scribe ke saath aankh (👁 "Show in toolbar") dabao.
+   Edge kabhi "Turn off developer mode extensions" poochay to X dabao, Turn off NAHI.
+
+Purana version laga hai? Pehle usay Remove karo, phir naya Load unpacked.
+Firefox / Safari / phone par nahi chalta (in mein tab ki awaaz record karne wala feature nahi).
 
 =====================================================================
 GROQ KEY (free, ek dafa)
@@ -48,5 +61,5 @@ ZAROORI BAATEIN
 =====================================================================
 - Awaaz Groq ko jati hai (transcription ke liye). Transcript sirf aapke computer par rehte hain.
 - Course ki recordings/transcripts sirf apni padhai ke liye — aage share mat karo.
-- Chrome 116 ya naya chahiye.
+- Chrome ya Edge 116 ya naya chahiye.
 - Free Groq limit: ek key ≈ 2 ghante audio har ghante (1.5x par ek waqt mein ~2-3 recordings).
