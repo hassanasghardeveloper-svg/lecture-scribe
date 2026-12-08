@@ -98,8 +98,17 @@ async function start(m) {
     audio: { mandatory: { chromeMediaSource: "tab", chromeMediaSourceId: m.streamId } },
   });
   s.ctx = new AudioContext();
+  await s.ctx.resume().catch(() => {}); // suspended ctx = analyser sirf 0 deta = sab "chup" samjha jata tha
   const src = (s.src = s.ctx.createMediaStreamSource(s.stream));
   if (!m.mute) src.connect(s.ctx.destination); // tab ki awaaz sunai deti rahe
+  // Recording ka raasta: auto-volume (halki awaaz upar) -> compressor (unchi na phate). Sunne wali awaaz waisi hi.
+  // TEST 2026-12-08: -34dB lecture par Whisper 0-7% alfaz deta tha; isi liye awaaz bara kar ke bhejte hain.
+  s.gain = s.ctx.createGain();
+  const comp = s.ctx.createDynamicsCompressor();
+  comp.threshold.value = -20; comp.knee.value = 10; comp.ratio.value = 8; comp.attack.value = 0.005; comp.release.value = 0.25;
+  const dest = s.ctx.createMediaStreamDestination();
+  src.connect(s.gain); s.gain.connect(comp); comp.connect(dest);
+  s.recStream = dest.stream;
   s.cap.mute = !!m.mute;
   // awaaz ka level: chup hisse Groq ko nahi bhejne (quota bachao) + chup lamhe par chunk kaatna
   s.an = s.ctx.createAnalyser();
@@ -116,11 +125,19 @@ async function start(m) {
     for (const v of buf) sum += v * v;
     const rms = Math.sqrt(sum / buf.length);
     const cap = s.cap;
-    if (rms > 1e-5) cap.floor = rms < cap.floor ? rms : cap.floor + (rms - cap.floor) * 0.002; // dheere uthne wala noise floor
-    const loud = rms > Math.min(0.02, Math.max(0.003, cap.floor * 3)); // adaptive hadd (halki awaaz par bhi)
+    // noise floor: neeche foran, upar bohat dheere aur 0.004 se upar nahi — lagatar bolne par floor awaaz tak na charhe
+    if (rms > 1e-5) cap.floor = rms < cap.floor ? rms : Math.min(0.004, cap.floor + (rms - cap.floor) * 0.0005);
+    const ok = s.ctx.state === "running"; // ctx ruka ho to meter andha hai — sab ko awaaz maano
+    const loud = !ok || rms > Math.max(0.002, cap.floor * 2.5);
     const c = cap.cur.ch;
-    if (c) { c.frames++; if (loud) c.voiced++; (c.vad ||= []).push(loud ? 1 : 0); }
+    if (c) { c.frames++; if (loud) c.voiced++; if (rms > (c.peak || 0)) c.peak = rms; if (!ok) c.blind = 1; (c.vad ||= []).push(loud ? 1 : 0); }
     cap.quietSince = loud ? 0 : cap.quietSince || Date.now();
+    // auto-volume: bolne wale hisson ki awaaz ~0.1 RMS tak lao (1x se 40x), dheere dheere badlo
+    if (loud && rms > 2e-4 && s.ctx.state === "running") {
+      cap.lvl = cap.lvl ? cap.lvl * 0.9 + rms * 0.1 : rms;
+      const g = Math.max(1, Math.min(40, 0.1 / cap.lvl));
+      s.gain.gain.setTargetAtTime(g, s.ctx.currentTime, 0.5);
+    }
   }, 200);
   s.stream.getAudioTracks()[0].addEventListener("ended", () => stop(s.cap.cur, "Tab band ho gayi")); // tab band ho gayi
   s.started = s.vidWall = Date.now();
@@ -162,7 +179,7 @@ function recordChunk(s, header) {
   if (header) s.parts[c.idx] = [{ h: header, c: c.idx }];
   let rec;
   try {
-    rec = new MediaRecorder(s.stream, { mimeType: "audio/webm;codecs=opus", audioBitsPerSecond: 32000 });
+    rec = new MediaRecorder(s.recStream || s.stream, { mimeType: "audio/webm;codecs=opus", audioBitsPerSecond: 32000 });
     rec.start();
   } catch (e) {
     s.note = "Recorder error: " + e.message;
@@ -207,18 +224,17 @@ async function onChunk(s, c) {
   c.samples = s.samples.filter((p) => p.v === c.vno && p.at >= c.w0 - 20000); // time mapping ke liye snapshot
   const blob = new Blob(c.data, { type: "audio/webm" });
   c.data = null;
-  const voicedSec = c.frames ? (c.voiced / c.frames) * ((c.end - c.w0) / 1000) : 99;
-  if (voicedSec < 2 || blob.size <= 2000) { s.skipped++; return; } // 2s se kam awaaz = chup hissa
+  if (blob.size <= 2000) { s.skipped++; return; } // khaali file — khamoshi filter user ke kehne par hataya (har hissa Groq ko)
   s.pending++;
   const id = s.sid + ":" + c.idx;
   const o = { lang: s.o.lang, model: s.o.model, rate: s.o.rate, words: s.o.words };
   try {
     await saveChunk({ id, sid: s.sid, c, blob, o });
     const note = (n) => (s.note = n);
-    let lines = await whisper({ ...o, noRoman: true }, blob, c, buildPrompt(s, c.idx), note);
+    let lines = await whisper({ ...o, noRoman: true }, blob, c, "", note);
     // zyada tar lines kamzor/loop: ek dafa temperature 0.3 aur bina pichle text ke — jo behtar ho wo rakho
     if (lines.length && good(lines) < 0.6) {
-      const alt = await whisper({ ...o, noRoman: true, temperature: 0.3 }, blob, c, buildPrompt(s, c.idx, true), note).catch(() => null);
+      const alt = await whisper({ ...o, noRoman: true, temperature: 0.3 }, blob, c, "", note).catch(() => null);
       if (alt && good(alt) > good(lines)) lines = alt;
     }
     if (o.lang === "ur-roman") lines = await toRoman(lines, note);
@@ -261,7 +277,7 @@ async function split(s, m) {
   if (s.stopping) { if (r?.sid) bg({ cmd: "finished", sid: r.sid, status: "Band" }); return; }
   if (!r || !r.sid) { s.vno++; s.vidWall = Date.now(); return cut(s, m.title); } // purana tareeqa: section heading
   const s2 = { sid: r.sid, o: { ...s.o, sid: r.sid }, parts: [], idx: 0, pending: 0, skipped: 0, failed: 0, note: "",
-    vid: m.key, endedAt: 0, samples: [], vno: 0, open: 0, cap: s.cap, stream: s.stream, ctx: s.ctx, an: s.an,
+    vid: m.key, endedAt: 0, samples: [], vno: 0, open: 0, cap: s.cap, stream: s.stream, recStream: s.recStream, gain: s.gain, ctx: s.ctx, an: s.an,
     meter: s.meter, guard: s.guard, started: Date.now(), vidWall: Date.now() };
   S.set(s2.sid, s2);
   s2.tick = setInterval(() => status(s2), 2000);
@@ -349,37 +365,8 @@ function mergeResume(prev, fresh) {
 }
 
 // ---------- Whisper ----------
-// Whisper prompt ke aakhri ~224 tokens hi parhta hai, aur prompt ka andaz copy karta hai.
-// Isliye: chhota glossary jumla (English terms Latin mein) + pichle chunk ka thora sa text.
-// Whisper prompt ko "is audio se pehle bola gaya text" samajhta hai aur uska andaz copy karta hai:
-// script, English lafz English harfon mein, punctuation. Is liye hidayat nahi, ek namoona jumla.
-// Groq sirf aakhri 224 tokens dekhta hai — budget khud rakho taake lafzon ki list na kate.
-const wTok = (t) => { const nl = (t.match(/[\u0600-\u06FF\u0900-\u097F]/g) || []).length; return Math.ceil(nl * 1.5 + (t.length - nl) / 4); };
-const STYLE = {
-  ur: (t) => `آج کی class میں ہم ${t} پر بات کریں گے۔ پہلے basic concept سمجھیں گے، پھر ایک example دیکھیں گے۔`,
-  hi: (t) => `आज की class में हम ${t} पर बात करेंगे। पहले basic concept समझेंगे, फिर एक example देखेंगे।`,
-  en: (t) => `Today's class covers ${t}. First the basic concept, then an example.`,
-};
-// sirf foran pichle hisse ka aakhri hissa, aur sirf jab wo saaf ho (ghalat text aage na phaile)
-function prevText(s, idx) {
-  const p = (s.parts[idx - 1] || []).filter((l) => l.t);
-  if (!p.length || p.some((l) => l.loop) || p.slice(-2).some((l) => l.low)) return "";
-  return p.slice(-2).map((l) => l.u || l.t).join(" ").slice(-120); // Roman mode mein asli Urdu (u)
-}
-function buildPrompt(s, idx, noTail = false) {
-  const lang = s.o.lang === "ur-roman" ? "ur" : STYLE[s.o.lang] ? s.o.lang : "en";
-  const sep = lang === "ur" ? "، " : ", ";
-  const terms = [];
-  for (const w of (s.o.words || "").split(/\s*,\s*/).filter(Boolean)) {
-    if (wTok(STYLE[lang]([...terms, w].join(sep))) > 140) break;
-    terms.push(w);
-  }
-  const head = STYLE[lang](terms.length ? terms.join(sep) : lang === "ur" ? "is topic" : "this topic");
-  let tail = noTail ? "" : prevText(s, idx);
-  while (tail && wTok(head) + wTok(tail) + 1 > 200) tail = tail.replace(/^\S+\s*/, "");
-  return tail ? `${head} ${tail}` : head;
-}
-
+// Whisper ko KOI prompt nahi. TEST 2026-12-08 (Urdu, 1.5x): Urdu jumla prompt = 48% alfaz (30s ke lambe segment
+// token hadd par kat jate), lafzon ki list = tez awaaz par 73%, bina prompt = 91-96%. Khaas lafz Roman LLM ko dena bhi ghalat nikla (click->CTR, kamai->monetization), is liye wo bhi nahi.
 // Whisper silence/khaali awaaz par ye cheezein "ugalta" hai
 const JUNK = /(شکریہ|سبسکرائب|subscribe|thanks? (you )?for watching|موسیقی|^music$|amara\.org|subtitles? by|ترجمہ|like (and|&) share|بیل آئیکن)/i;
 // chunk ke 200ms tukron mein se kitne mein asal awaaz thi (a..b sec)
@@ -393,10 +380,9 @@ const collapse = (t) => t.replace(/(\S+(?:\s+\S+){0,5}?)(?:\s+\1){2,}/gu, "$1");
 function clean(g, c, terms) {
   let t = (g.text || "").trim();
   if (!t || /^[\s.…،۔!?]+$/.test(t)) return null;
-  const vad = (c && c.vad) || [], vf = vad.length ? voicedFrac(vad, g.start, g.end) : 1; // purane chunks: vad nahi
+  const vad = (c && c.vad) || [];
   if (vad.length && g.start > vad.length * 0.2 + 1) return null; // audio khatam hone ke baad ka "text"
-  if (vad.length && vf < 0.12) return null; // khamoshi par likha gaya = Whisper ka khayali text
-  if (g.no_speech_prob > 0.6 && g.avg_logprob < -1) return null; // Whisper ka apna silence rule (dono shartein)
+  if (g.no_speech_prob > 0.8 && g.avg_logprob < -1) return null; // Whisper ka apna silence rule (dono shartein)
   if (g.compression_ratio > 2.4) t = collapse(t); // repeat loop
   // "shukriya", "subscribe" waghera ab kabhi nahi hatate — teacher asal mein bolta hai. Sirf poori khamoshi wala text hatta hai.
   return t;
@@ -526,7 +512,7 @@ async function retryRun(m) {
   for (const x of list.sort((a, b) => a.c.idx - b.c.idx)) {
     try {
       const o = { ...x.o, ...(m.o || {}) }; // abhi ki settings (model/zabaan/lafz) — shayad wahi masla thi
-      const lines = await whisper(o, x.blob, x.c, buildPrompt({ o, parts: [] }, 0),
+      const lines = await whisper(o, x.blob, x.c, "",
         (n) => n && patch(m.sid, { status: "Dobara: " + n }));
       await bg({ cmd: "addLines", sid: m.sid, idx: x.c.idx, lines });
       await dropChunk(x.id);

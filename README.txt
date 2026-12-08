@@ -1,4 +1,4 @@
-LECTURE SCRIBE v2.0 — Chrome / Edge extension
+LECTURE SCRIBE v2.1 — Chrome / Edge extension
 Made by Hassan Asghar
 Online lecture ki video tez speed (1.5x) par record karke Urdu / Hindi / English transcript,
 notes aur quiz banata hai. Groq Whisper (free) use karta hai.
@@ -36,6 +36,13 @@ GROQ KEY (free, ek dafa)
 3. Extension ka icon dabao -> Settings -> "API keys" mein paste karo.
    (Kai lectures ek saath karne hon to doosre Groq account ki key bhi neeche wali line mein daal do.)
 Apni key kisi ko mat do.
+
+=====================================================================
+v2.1 MEIN NAYA
+=====================================================================
+- Transcript ab lafz nahi chhorta: pehle tez/lamba bolne par aadhi baat gayab ho jati thi — theek.
+- Bohat halki awaaz wale lecture bhi ab likhe jate hain (auto-volume).
+- Start dabane par "sid is not defined" error — theek.
 
 =====================================================================
 v2.0 MEIN NAYA

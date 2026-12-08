@@ -301,9 +301,9 @@ async function captions(m) {
 async function start(m) {
   const sid0 = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   starting++; // shuru se: beech mein doosri recording khatam ho to offscreen band na ho jaye
+  let busy = "", sid = sid0; // try ke bahar: aakhir mein { sid } wapas bhejna hai
   try {
     await ensureOffscreen();
-    let busy = "", sid = sid0;
     await mutate(async () => { // check aur likhna ek saath — do tez clicks se do recordings na banein
       const { live = {}, index = [], lecs = {}, meta = {} } = await get(["live", "index", "lecs", "meta"]);
       if (live[m.tabId]) return (busy = "Ye tab pehle se record ho raha hai");
