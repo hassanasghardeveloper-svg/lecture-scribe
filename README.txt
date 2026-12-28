@@ -1,7 +1,7 @@
-LECTURE SCRIBE v2.1 — Chrome / Edge extension
+LECTURE SCRIBE v3.0 — Chrome / Edge extension
 Made by Hassan Asghar
 Online lecture ki video tez speed (1.5x) par record karke Urdu / Hindi / English transcript,
-notes aur quiz banata hai. Groq Whisper (free) use karta hai.
+notes aur quiz banata hai. Google Gemini (free key) use karta hai.
 
 =====================================================================
 INSTALL (2 minute) — Chrome ya Microsoft Edge
@@ -29,13 +29,21 @@ Purana version laga hai? ZAROORI: Remove karne se saare transcript mit jate hain
 Firefox / Safari / phone par nahi chalta (in mein tab ki awaaz record karne wala feature nahi).
 
 =====================================================================
-GROQ KEY (free, ek dafa)
+GEMINI KEY (free, ek dafa)
 =====================================================================
-1. https://console.groq.com par sign up karo.
-2. "API Keys" -> "Create API Key" -> key copy karo (gsk_ se shuru hoti hai).
-3. Extension ka icon dabao -> Settings -> "API keys" mein paste karo.
-   (Kai lectures ek saath karne hon to doosre Groq account ki key bhi neeche wali line mein daal do.)
+1. https://aistudio.google.com/apikey kholo, Google account se sign in karo.
+2. "Create API key" dabao -> key copy karo.
+3. Extension ka icon dabao -> Settings -> "Gemini API key" mein paste karo.
 Apni key kisi ko mat do.
+
+=====================================================================
+v3.0 MEIN NAYA
+=====================================================================
+- Ab sab kuch Google Gemini se: transcript, notes, quiz. Groq hata diya gaya hai.
+  Purani Groq key kaam nahi karegi — upar wale tareeqe se Gemini key banao.
+- "Poocho" tab: lecture se sawal poocho, jawab ke saath waqt (click = video wahin).
+- Library: kai lectures select karke copy karo ya ek hi .txt mein download karo
+  (ChatGPT / Claude / NotebookLM ko dene ke liye).
 
 =====================================================================
 v2.1 MEIN NAYA
@@ -50,11 +58,11 @@ v2.0 MEIN NAYA
 - Default zabaan Roman Urdu (Settings se Urdu / Hindi / English bhi).
 - Behtar transcript: English lafz English mein, full stop / comma, khamoshi wale khayali
   "shukriya" nahi aate; kharab hissa khud dobara banta hai.
-- "Lafz theek" button: ghalat sune lafz (jaise ٹیپیٹر -> chapter) Groq se theek.
+- "Lafz theek" button: ghalat sune lafz (jaise ٹیپیٹر -> chapter) Gemini se theek.
   Hara lafz = theek kiya hua; us par click = wapas asal. Course ki lafz-list khud seekhti hai.
 - Resume: adhoora lecture wahin se aage jurta hai. Poora ho chuka ho to "Notes dekho".
 - 20 min video ruki rahe ya tab band ho jaye to recording khud ruk jati hai (Resume se aage).
-- Internet / Groq limit ki wajah se fail hisse har 15 min khud dobara bhejta hai.
+- Internet / Gemini limit ki wajah se fail hisse har 15 min khud dobara bhejta hai.
 - Lecture number ghalat ho to upar L box mein badlo.
 - Library: Backup / Restore.
 
@@ -82,8 +90,9 @@ Toolbar icon:  REC = recording chal rahi | ✓ = tayyar | ! = kuch hisse fail (p
 =====================================================================
 ZAROORI BAATEIN
 =====================================================================
-- Awaaz Groq ko jati hai (transcription ke liye). Transcript sirf aapke computer par rehte hain.
+- Awaaz aapki key se Google Gemini ko jati hai; notes, quiz aur Poocho ke liye transcript ka text bhi.
+  Free key par Google ye data apni services behtar karne ke liye istemal kar sakta hai.
+- Transcript aapke computer par save hote hain.
 - Course ki recordings/transcripts sirf apni padhai ke liye — aage share mat karo.
 - Chrome ya Edge 116 ya naya chahiye.
-- Free Groq limit: ~8 ghante audio roz (1.5x par ~12 ghante lecture). Notes/Lafz theek: roz ~3 lambe lecture.
-  Zyada chahiye to DOOSRE Groq account ki key daalo (ek account ki do keys se limit nahi barhti).
+- Free Gemini key ki roz ki limit hoti hai. Limit aa jaye to fail hisse baad mein khud dobara bheje jate hain.

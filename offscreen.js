@@ -1,6 +1,5 @@
-// Lecture Scribe — offscreen document: tab ki awaaz record karke Groq Whisper ko bhejta hai.
+// Lecture Scribe — offscreen document: tab ki awaaz record karke Gemini Transcribe ko bhejta hai.
 // Kai tabs ek saath record. Har session (sid) ka apna stream/recorder/transcript.
-// Groq requests ek central limiter se guzarti hain: kai keys, audio-seconds ka hisaab, 429 par key "park".
 // Har chunk pehle IndexedDB mein save hota hai aur kamyab transcript ke baad hi mitta hai — audio kabhi zaya nahi.
 // Offscreen docs mein chrome.storage nahi hota, is liye state background.js ko jati hai.
 const S = new Map(); // sid -> session
@@ -32,45 +31,99 @@ idb("readonly", (st) => st.getAll())
   .then((a) => a.filter((x) => Date.now() - (x.c.end || x.c.w0) > 7 * 864e5).forEach((x) => dropChunk(x.id)))
   .catch(() => {});
 
-// ---------- Groq limiter (sab sessions share karte hain) ----------
-// Free tier ki asli hadd audio-seconds/ghanta (7200) hai, RPM nahi. FIFO line taake koi session bhooka na rahe.
-const ASH = 7200 * 0.9;
-const DAY = "Aaj ka Groq audio quota khatam — audio mehfooz hai, kal \"Dobara\" dabao";
-const L = { keys: new Map(), inflight: 0, max: 2, q: [] };
-function setKeys(keys, max) {
-  for (const k of [...L.keys.keys()]) if (!keys.includes(k)) L.keys.delete(k);
-  keys.forEach((k, i) => L.keys.has(k) || L.keys.set(k, { key: k, n: i + 1, until: 0, times: [], audio: [] }));
-  L.max = Math.max(1, max || 2);
+// ---------- Gemini (sab sessions share karte hain) ----------
+const DAY = "Aaj ka Gemini quota khatam — audio mehfooz hai, quota wapas aate hi khud bhej diya jayega";
+const GEM = { key: "", until: 0, day: false, romanUntil: 0, bad: false, times: [] };
+function setGem(key) {
+  if (key == null || key === GEM.key) return;
+  Object.assign(GEM, { key, until: 0, day: false, romanUntil: 0, bad: false, times: [] });
 }
-async function acquire(sec) {
-  const me = Symbol();
-  L.q.push(me);
-  try {
-    for (;;) {
-      const now = Date.now(), ks = [...L.keys.values()];
-      if (ks.length && ks.every((k) => k.until === Infinity)) throw new Error("Sab Groq keys ghalat (401)");
-      if (ks.length && ks.every((k) => k.until > now + 600e3)) throw new Error(DAY); // sab keys ghanton ke liye band
-      if (L.q[0] === me && L.inflight < L.max) {
-        const k = ks.filter((k) => k.until <= now).map((k) => {
-          k.times = k.times.filter((t) => now - t < 60000);
-          k.audio = k.audio.filter((a) => now - a.at < 3600000);
-          k.used = k.audio.reduce((x, a) => x + a.sec, 0);
-          return k;
-        }).filter((k) => k.times.length < 18 && k.used + sec <= ASH).sort((a, b) => a.used - b.used)[0];
-        if (k) {
-          L.inflight++;
-          k.times.push(now);
-          k.audio.push({ at: now, sec });
-          return k;
-        }
-      }
-      await sleep(400);
-    }
-  } finally {
-    L.q.splice(L.q.indexOf(me), 1);
+const gemPost = (path, body, ms) => fetch(GEMINI + path, { method: "POST", signal: AbortSignal.timeout(ms),
+  headers: { "x-goog-api-key": GEM.key, "Content-Type": "application/json" }, body: JSON.stringify(body) });
+async function b64(blob) {
+  const u = new Uint8Array(await blob.arrayBuffer()); let s = "";
+  for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode(...u.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+// Gemini "آ" ko aksar "ا" likhta hai — sirf wo lafz jin ka doosra matlab nahi banta
+const MADDA = { "ا": "آ", "اپ": "آپ", "اپکو": "آپکو", "اپکا": "آپکا", "اپکی": "آپکی", "اپکے": "آپکے", "اج": "آج", "اگے": "آگے",
+  "اخر": "آخر", "اخری": "آخری", "اسان": "آسان", "اسانی": "آسانی", "اواز": "آواز", "ادمی": "آدمی", "ارہا": "آ رہا", "ارہی": "آ رہی",
+  "ارہے": "آ رہے", "ایا": "آیا", "ائی": "آئی", "ائے": "آئے", "ائیں": "آئیں", "ائیکن": "آئیکن", "ائیڈیا": "آئیڈیا", "اتا": "آتا", "اتی": "آتی", "اتے": "آتے" };
+const madda = (t) => t.replace(/[\p{L}\p{M}]+/gu, (w) => MADDA[w] || w).replace(/(?<![\p{L}\p{M}])اٹھ(?= (?:ہزار|سو|لاکھ|ملین|بجے|گھنٹے|دن|مہینے|سال))/gu, "آٹھ");
+// lafz + time -> lines (jumla khatam, 0.8s ka waqfa, ya 16 lafz)
+function toSegs(words) {
+  const segs = []; let g = null;
+  for (const w of words) {
+    if (g && (w.start - g.end > 0.8 || g.n >= 16 || /[۔؟?!.।]$/.test(g.text))) { segs.push(g); g = null; }
+    if (g) { g.text += " " + w.text; g.end = w.end; g.n++; } else g = { ...w, n: 1 };
   }
+  if (g) segs.push(g);
+  return segs;
 }
-const release = () => L.inflight--;
+// Ek chunk -> segments. Internet/busy/minute limit par khud intezar karta hai; warna Error (chunk IndexedDB mein rehta hai).
+async function gemini(o, blob, c, note) {
+  const lang = { ur: "ur-PK", "ur-roman": "ur-PK", hi: "hi-IN", en: "en-US" }[o.lang];
+  const data = await b64(blob);
+  let blank = 0;
+  for (let attempt = 0; attempt < 10; attempt++) {
+    if (!GEM.key) throw new Error("Gemini key nahi — Settings mein daalo");
+    if (GEM.bad) throw new Error("Gemini key ghalat (401)");
+    if (GEM.until > Date.now()) {
+      if (GEM.day) throw new Error(DAY);
+      note(`Gemini ki limit — ${Math.ceil((GEM.until - Date.now()) / 1000)}s mein khud chalega`);
+      await sleep(Math.max(500, GEM.until - Date.now())); attempt--; continue;
+    }
+    GEM.times = GEM.times.filter((t) => Date.now() - t < 60000);
+    if (GEM.times.length >= 25) { await sleep(3000); attempt--; continue; } // 30/min ki hadd
+    GEM.times.push(Date.now());
+    let r;
+    try {
+      r = await gemPost("/interactions", { model: "gemini-transcribe-1", store: false,
+        input: [{ type: "audio", data, mime_type: "audio/webm" }],
+        generation_config: { transcription_config: { ...(lang ? { language_codes: [lang] } : {}),
+          mode: { type: "verbatim", timestamp_granularities: ["word"] } } } }, 120000);
+    } catch (e) {
+      note("Internet nahi — intezar…");
+      if (!navigator.onLine) { await new Promise((ok) => addEventListener("online", ok, { once: true })); attempt--; }
+      else await sleep(8000);
+      continue;
+    }
+    if (!r.ok) {
+      const body = await r.text().catch(() => "");
+      if (isBadKey(r.status, body)) { GEM.bad = true; continue; }
+      if (r.status === 429) { GEM.day = /per.?day/i.test(body); GEM.until = Date.now() + gemWait(body); continue; }
+      if (r.status >= 500) { note("Google abhi busy hai — dobara bhej raha…"); await sleep(Math.min(4000 * (attempt + 1), 30000)); continue; }
+      throw new Error(`${r.status}: ${body.slice(0, 120)}`);
+    }
+    const d = await r.json().catch(() => null);
+    if (!d || (d.status && d.status !== "completed")) { await sleep(2000); continue; }
+    const words = (d.steps || []).flatMap((x) => x.content || []).flatMap((x) => x.annotations || [])
+      .filter((w) => w.start_offset != null && w.text).map((w) => ({ text: w.text.trim(), start: parseFloat(w.start_offset), end: parseFloat(w.end_offset ?? w.start_offset) }));
+    // awaaz thi magar kuch na aaya: ek dafa aur poocho (music ho to phir bhi khaali = theek)
+    if (!words.length && !blank++ && voicedFrac(c.vad || [], 0, (c.vad || []).length * 0.2) > 0.3) continue;
+    note("");
+    return toSegs(words).map((g) => ({ start: g.start, end: g.end, text: /^(ur|auto)/.test(o.lang) ? madda(g.text) : g.text }));
+  }
+  throw new Error("Google jawab nahi de raha (503)");
+}
+// Roman Urdu Gemini Flash-Lite se. null = nahi ban saka.
+async function gemRoman(sys, src, note) {
+  for (let attempt = 0; attempt < 4; attempt++) {
+    if (GEM.bad || !GEM.key) return null;
+    const w = GEM.romanUntil - Date.now();
+    if (w > 120e3) return null; // din ka quota
+    if (w > 0) { note(`Roman: Gemini limit, ${Math.ceil(w / 1000)}s`); await sleep(w); }
+    try {
+      const r = await gemPost(`/models/${GEM_LLM}:generateContent`, { systemInstruction: { parts: [{ text: sys }] },
+        contents: [{ role: "user", parts: [{ text: src }] }], generationConfig: { temperature: 0 } }, 60000);
+      if (r.ok) return ((await r.json()).candidates?.[0]?.content?.parts || []).filter((p) => !p.thought).map((p) => p.text || "").join("");
+      if (r.status === 429) { GEM.romanUntil = Date.now() + gemWait(await r.text()); continue; }
+      if (r.status < 500) return null;
+    } catch (e) {}
+    await sleep(3000 * (attempt + 1));
+  }
+  return null;
+}
 
 // ---------- messages ----------
 chrome.runtime.onMessage.addListener((msg, _s, reply) => {
@@ -88,7 +141,7 @@ chrome.runtime.onMessage.addListener((msg, _s, reply) => {
 });
 
 async function start(m) {
-  setKeys(m.keys, m.parallel);
+  setGem(m.gem);
   const s = { sid: m.sid, o: m, parts: [], idx: m.startIdx || 0, pending: 0, skipped: 0, failed: 0, note: "", vid: null, endedAt: 0,
     samples: [], vno: 0, open: 0, prev: m.prev || null }; // prev = resume: pehle se bani lines
   // "cap" = tab ki capture (stream + meter). Playlist mein agle lecture par naya session isi cap ko le leta hai.
@@ -110,7 +163,7 @@ async function start(m) {
   src.connect(s.gain); s.gain.connect(comp); comp.connect(dest);
   s.recStream = dest.stream;
   s.cap.mute = !!m.mute;
-  // awaaz ka level: chup hisse Groq ko nahi bhejne (quota bachao) + chup lamhe par chunk kaatna
+  // awaaz ka level: chup lamhe par chunk kaatna
   s.an = s.ctx.createAnalyser();
   s.an.fftSize = 8192; // ~170ms window — 200ms tick ke beech koi andha hissa nahi
   src.connect(s.an);
@@ -218,25 +271,19 @@ function applyAlias(lines, alias) {
     return fx.length ? { ...l, o: l.t, t, fx } : l;
   });
 }
-const good = (ls) => (ls.length ? ls.reduce((n, l) => n + (l.low ? 0 : 1) - (l.loop ? 1 : 0), 0) / ls.length : -1);
 async function onChunk(s, c) {
   c.end = Date.now();
   c.samples = s.samples.filter((p) => p.v === c.vno && p.at >= c.w0 - 20000); // time mapping ke liye snapshot
   const blob = new Blob(c.data, { type: "audio/webm" });
   c.data = null;
-  if (blob.size <= 2000) { s.skipped++; return; } // khaali file — khamoshi filter user ke kehne par hataya (har hissa Groq ko)
+  if (blob.size <= 2000) { s.skipped++; return; } // khaali file — khamoshi filter user ke kehne par hataya (har hissa bhejo)
   s.pending++;
   const id = s.sid + ":" + c.idx;
-  const o = { lang: s.o.lang, model: s.o.model, rate: s.o.rate, words: s.o.words };
+  const o = { lang: s.o.lang, rate: s.o.rate, words: s.o.words };
   try {
     await saveChunk({ id, sid: s.sid, c, blob, o });
     const note = (n) => (s.note = n);
-    let lines = await whisper({ ...o, noRoman: true }, blob, c, "", note);
-    // zyada tar lines kamzor/loop: ek dafa temperature 0.3 aur bina pichle text ke — jo behtar ho wo rakho
-    if (lines.length && good(lines) < 0.6) {
-      const alt = await whisper({ ...o, noRoman: true, temperature: 0.3 }, blob, c, "", note).catch(() => null);
-      if (alt && good(alt) > good(lines)) lines = alt;
-    }
+    let lines = await transcribe({ ...o, noRoman: true }, blob, c, note);
     if (o.lang === "ur-roman") lines = await toRoman(lines, note);
     lines = applyAlias(lines, s.o.alias);
     s.parts[c.idx] = [...(s.parts[c.idx] || []).filter((l) => l.h), ...lines];
@@ -282,7 +329,7 @@ async function split(s, m) {
   S.set(s2.sid, s2);
   s2.tick = setInterval(() => status(s2), 2000);
   s.cap.cur = s2;
-  // purana session: recorder band, capture ko haath na lagao, baqi chunks Groq se aane do
+  // purana session: recorder band, capture ko haath na lagao, baqi chunks aane do
   s.stopping = s.handedOff = true;
   clearTimeout(s.timer);
   const old = s.rec;
@@ -364,7 +411,7 @@ function mergeResume(prev, fresh) {
   return all.map((l, i) => ({ l, k: key(i), i })).sort((a, b) => a.k - b.k || a.i - b.i).map((x) => x.l);
 }
 
-// ---------- Whisper ----------
+// ---------- Transcript lines ----------
 // Whisper ko KOI prompt nahi. TEST 2026-12-08 (Urdu, 1.5x): Urdu jumla prompt = 48% alfaz (30s ke lambe segment
 // token hadd par kat jate), lafzon ki list = tez awaaz par 73%, bina prompt = 91-96%. Khaas lafz Roman LLM ko dena bhi ghalat nikla (click->CTR, kamai->monetization), is liye wo bhi nahi.
 // Whisper silence/khaali awaaz par ye cheezein "ugalta" hai
@@ -388,113 +435,41 @@ function clean(g, c, terms) {
   return t;
 }
 
-// Ek chunk -> lines. Internet/limit par khud intezar karta hai; 4xx par Error phenkta hai (chunk IndexedDB mein rehta hai).
-async function whisper(o, blob, c, prompt, note) {
-  const sec = Math.min(c.frames ? c.frames * 0.2 : (c.end - c.w0) / 1000, (c.end - c.w0) / 1000, 600); // asli audio (neend nahi)
-  for (let attempt = 0; attempt < 60; attempt++) {
-    const k = await acquire(sec);
-    const fd = new FormData();
-    fd.append("file", blob, "chunk.webm");
-    fd.append("model", o.model);
-    fd.append("response_format", "verbose_json");
-    if (o.lang !== "auto") fd.append("language", o.lang === "ur-roman" ? "ur" : o.lang);
-    if (prompt) fd.append("prompt", prompt);
-    fd.append("temperature", String(o.temperature ?? 0));
-    let r;
-    try {
-      r = await fetch(`${GROQ}/audio/transcriptions`, {
-        method: "POST", headers: { Authorization: `Bearer ${k.key}` }, body: fd, signal: AbortSignal.timeout(120000),
-      });
-    } catch (e) {
-      release();
-      note("Internet nahi — intezar…");
-      if (!navigator.onLine) await new Promise((ok) => addEventListener("online", ok, { once: true }));
-      else await sleep(10000);
-      attempt--; // internet ki kharabi ko koshish mein mat gino
-      continue;
-    }
-    release();
-    if (r.status === 429 || r.status >= 500) {
-      const body = r.status === 429 ? await r.text().catch(() => "") : "";
-      const ra = parseFloat(r.headers.get("retry-after")) || 30;
-      k.until = Date.now() + Math.min(ra + 3, 900) * 1000; // ye key ruki, baqi keys chalti rahengi
-      // roz ki hadd (ASD/RPD) — ghanton intezar mat karo: audio IndexedDB mein hai, kal "Dobara"
-      if (/per day|\(ASD\)|\(RPD\)|ASD|RPD/i.test(body) || ra > 600) {
-        k.until = Date.now() + Math.max(ra, 3600) * 1000;
-        if ([...L.keys.values()].every((x) => x.until > Date.now() + 600e3)) throw new Error(DAY);
-      }
-      note(L.keys.size > 1 ? `key ${k.n} limit par (${Math.round(ra)}s)` : `Groq limit, ${Math.round(ra)}s ruk raha`);
-      continue;
-    }
-    if (r.status === 401) {
-      k.until = Infinity;
-      note(`key ${k.n} ghalat (401)`);
-      continue;
-    }
-    if (!r.ok) throw new Error(`${r.status}: ${(await r.text()).slice(0, 120)}`);
-    note("");
-    const data = await r.json();
-    const at = (x) => {
-      const w = c.w0 + x * 1000, v = mapTime(c.samples || [], w, o.rate);
-      return v != null ? v : ((w - c.vw) / 1000) * o.rate; // progress na mila ho to purana andaza
-    };
-    const out = [];
-    for (const g of data.segments || []) {
-      const t = clean(g, c, (o.words || "").split(/\s*,\s*/).filter(Boolean));
-      if (!t || (out.length && out[out.length - 1].t === t)) continue;
-      out.push({ s: at(g.start), e: at(g.end), t, c: c.idx, ...(g.avg_logprob < -1 ? { low: 1 } : {}), ...(g.compression_ratio > 2.4 ? { loop: 1 } : {}) });
-    }
-    return o.lang === "ur-roman" && !o.noRoman ? toRoman(out, note) : out;
+// API ke segments (audio ke seconds) -> transcript lines (video ka time)
+function toLines(segs, o, c) {
+  const at = (x) => {
+    const w = c.w0 + x * 1000, v = mapTime(c.samples || [], w, o.rate);
+    return v != null ? v : ((w - c.vw) / 1000) * o.rate; // progress na mila ho to purana andaza
+  };
+  const out = [];
+  for (const g of segs) {
+    const t = clean(g, c, (o.words || "").split(/\s*,\s*/).filter(Boolean));
+    if (!t || (out.length && out[out.length - 1].t === t)) continue;
+    out.push({ s: at(g.start), e: at(g.end), t, c: c.idx, ...(g.avg_logprob < -1 ? { low: 1 } : {}), ...(g.compression_ratio > 2.4 ? { loop: 1 } : {}) });
   }
-  throw new Error("Groq bar bar fail");
+  return out;
 }
 
-// Roman Urdu: Whisper Urdu script deta hai -> Groq LLM se har line Roman Urdu mein.
-// Whisper ka limiter (acquire) istemal NAHI karta — LLM ki apni hadd hai (8K tokens/min), audio slot na roke.
-// Har request mein max_completion_tokens (Groq isi ko minute ki hadd mein ginta hai); 413/adhoora jawab = aadha aadha.
-// Jo line Roman na ban saki wo Urdu hi rehti hai aur {rf: 1} — popup "Roman nahi baneen" dikhata hai.
-const llmKey = () => { const now = Date.now(); return [...L.keys.values()].filter((k) => k.until !== Infinity && (k.llmUntil || 0) <= now)[0]; };
-async function toRoman(out, note, depth = 0) {
-  if (!out.length) return out;
-  const fail = () => out.map((l) => ({ ...l, rf: 1 }));
-  const half = async () => {
-    const h = out.length >> 1;
-    return [...await toRoman(out.slice(0, h), note, depth + 1), ...await toRoman(out.slice(h), note, depth + 1)];
-  };
-  const src = out.map((l, i) => `${i + 1}| ${l.t}`).join("\n");
-  const maxTok = Math.min(6000, Math.ceil(estTok(src) * 1.6) + 400); // Roman thora lamba + reasoning
-  if (maxTok + estTok(src) > 7000 && out.length > 1) return half(); // ek request minute ki hadd se bari na ho
-  for (let attempt = 0; attempt < 4; attempt++) {
-    const k = llmKey();
-    if (!k) { await sleep(5000); continue; }
-    let r;
-    try {
-      r = await fetch(`${GROQ}/chat/completions`, {
-        method: "POST", headers: { Authorization: `Bearer ${k.key}`, "Content-Type": "application/json" },
-        signal: AbortSignal.timeout(90000),
-        body: JSON.stringify({ model: LLM, temperature: 0, reasoning_effort: "low", max_completion_tokens: maxTok, messages: [
-          { role: "system", content: "Urdu script lines ko Roman Urdu (English letters) mein likho — jaise Pakistani log WhatsApp par likhte hain (e.g. 'aaj hum seekhenge ke video kaise banate hain'). Tarjuma NAHI, sirf script badlo. English words (thumbnail, channel, SEO) apni asli English spelling mein. Har line ka number wahi rakho, format: '1| text'. Line count bilkul utni hi. Aur kuch na likho." },
-          { role: "user", content: src } ] }),
-      });
-    } catch (e) { await sleep(5000); continue; }
-    if (r.status === 413 && out.length > 1 && depth < 4) return half();
-    if (r.status === 429 || r.status >= 500) {
-      const w = Math.min((parseFloat(r.headers.get("retry-after")) || 20) + 2, 60);
-      k.llmUntil = Date.now() + w * 1000; // sirf LLM ke liye ruki, Whisper chalta rahe
-      note(`Roman: Groq limit, ${Math.round(w)}s`);
-      continue;
-    }
-    if (r.status === 401) { k.llmUntil = Infinity; continue; }
-    if (!r.ok) break;
-    const ch = (await r.json()).choices?.[0] || {};
-    if (ch.finish_reason === "length" && out.length > 1 && depth < 4) return half();
-    const map = {};
-    for (const m of (ch.message?.content || "").matchAll(/^\s*(\d+)\s*[|:.)-]\s*(.+)$/gm)) map[+m[1]] = m[2].trim();
-    note("");
-    return out.map((l, i) => (map[i + 1] ? { ...l, t: map[i + 1], u: l.t } : { ...l, rf: 1 }));
+// Ek chunk -> lines
+async function transcribe(o, blob, c, note) {
+  const out = toLines(await gemini(o, blob, c, note), o, c);
+  return o.lang === "ur-roman" && !o.noRoman ? toRoman(out, note) : out;
+}
+
+// Urdu script -> Roman Urdu, har line apne number par. Jo line Roman na ban saki wo Urdu hi rehti hai
+// aur {rf: 1} — popup "Roman nahi baneen" dikhata hai.
+const ROMAN_SYS = "Urdu script lines ko Roman Urdu (English letters) mein likho — jaise Pakistani log WhatsApp par likhte hain (e.g. 'aaj hum seekhenge ke video kaise banate hain'). Tarjuma NAHI, sirf script badlo. English words (thumbnail, channel, SEO) apni asli English spelling mein. Har line ka number wahi rakho, format: '1| text'. Line count bilkul utni hi. Aur kuch na likho.";
+const romanMap = (txt) => { const map = {}; for (const m of (txt || "").matchAll(/^\s*(\d+)\s*[|:.)-]\s*(.+)$/gm)) map[+m[1]] = m[2].trim(); return map; };
+async function toRoman(out, note) {
+  const res = out.map((l) => ({ ...l, rf: 1 }));
+  for (let pass = 0; pass < 2; pass++) { // doosri dafa sirf reh jane wali lines
+    const todo = res.map((l, i) => (l.rf ? i : -1)).filter((i) => i >= 0);
+    if (!todo.length) break;
+    const map = romanMap(await gemRoman(ROMAN_SYS, todo.map((i, n) => `${n + 1}| ${res[i].t}`).join("\n"), note));
+    todo.forEach((i, n) => { if (map[n + 1]) res[i] = { ...out[i], t: map[n + 1], u: out[i].t }; });
   }
   note("");
-  return fail(); // Roman na ban saka — Urdu script hi sahi, nishaan ke saath
+  return res;
 }
 
 // Fail hue (ya browser crash mein reh gaye) chunks dobara bhejo
@@ -506,13 +481,13 @@ async function retry(m) {
 }
 async function retryRun(m) {
   retrying++;
-  setKeys(m.keys, m.parallel);
+  setGem(m.gem);
   const list = await listChunks(m.sid);
   let ok = 0, bad = 0;
   for (const x of list.sort((a, b) => a.c.idx - b.c.idx)) {
     try {
-      const o = { ...x.o, ...(m.o || {}) }; // abhi ki settings (model/zabaan/lafz) — shayad wahi masla thi
-      const lines = await whisper(o, x.blob, x.c, "",
+      const o = { ...x.o, ...(m.o || {}) }; // abhi ki settings (zabaan/lafz) — shayad wahi masla thi
+      const lines = await transcribe(o, x.blob, x.c,
         (n) => n && patch(m.sid, { status: "Dobara: " + n }));
       await bg({ cmd: "addLines", sid: m.sid, idx: x.c.idx, lines });
       await dropChunk(x.id);
@@ -525,12 +500,12 @@ async function retryRun(m) {
   bg({ cmd: "retried", sid: m.sid, failed: bad, status: list.length ? `Dobara: ${ok} theek, ${bad} fail` : "Koi fail hissa nahi mila" });
 }
 
-// Recording ke dauran Settings badli: usi waqt lagao (speed/awaaz foran, model/zabaan/lafz/chunk agle hisse se)
+// Recording ke dauran Settings badli: usi waqt lagao (speed/awaaz foran, zabaan/lafz/chunk agle hisse se)
 function liveSettings(o) {
-  if (o.keys && o.keys.length) setKeys(o.keys, o.parallel); // khaali keys kabhi chalti recording ki keys na mitayen
+  if (o.gem) setGem(o.gem); // khaali khana chalti recording ki key na mitaye
   for (const s of S.values()) {
     if (s.stopping) continue;
-    for (const k of ["rate", "lang", "model", "words", "chunkSec", "playlist", "mute"]) if (o[k] != null) s.o[k] = o[k];
+    for (const k of ["rate", "lang", "words", "chunkSec", "playlist", "mute"]) if (o[k] != null) s.o[k] = o[k];
     const cap = s.cap;
     if (o.mute != null && cap.mute !== o.mute && s.src) { // sunne wali awaaz on/off
       cap.mute = o.mute;

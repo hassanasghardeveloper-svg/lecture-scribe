@@ -6,11 +6,11 @@ const two = (n) => String(Math.floor(n)).padStart(2, "0");
 const ts = (x) => { x = Math.max(0, x || 0); const h = Math.floor(x / 3600); return (h ? h + ":" : "") + two((x % 3600) / 60) + ":" + two(x % 60); };
 // transcript line -> text. Line = purana string (v2) | {h: section heading} | {s, e, t}
 const lineTxt = (l, head = (h) => `\n== ${h} ==`) => (typeof l === "string" ? l : l.h ? head(l.h) : `[${ts(l.s)}] ${l.t}`);
-const GROQ = "https://api.groq.com/openai/v1";
-const LLM = "openai/gpt-oss-120b";
-const parseKeysText = (t) => [...new Set((t || "").split(/[\s,]+/).filter((x) => x.length > 20))];
-// token ka andaza: Urdu script ka 1 token ~2 haroof, Roman/English ~3.5
-const estTok = (t) => { const ur = (t.match(/[؀-ۿ]/g) || []).length; return Math.ceil(ur / 2 + (t.length - ur) / 3.5); };
+const GEMINI = "https://generativelanguage.googleapis.com/v1beta";
+const GEM_LLM = "gemini-3.1-flash-lite"; // free: ~15 requests/min, ~500/din
+// 429: din ka quota = 1 ghanta band (phir dobara dekho), warna Google ka bataya waqt
+const gemWait = (body) => (/per.?day/i.test(body) ? 3600 : Math.min(+(body.match(/(?:retry in |"retryDelay":\s*")([\d.]+)/i) || [])[1] || 30, 3600)) * 1000;
+const isBadKey = (st, body) => st === 401 || st === 403 || /API_KEY_INVALID|API key not valid/i.test(body);
 // ---- "Lafz theek karo" + course ki lafz-list ----
 const STOP_EN = new Set("the and for with how what why this that from your you are of to in on a an is".split(" "));
 const wordRe = (w) => new RegExp(`(?<![\\p{L}\\p{M}\\p{N}])${w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{M}\\p{N}])`, "u");
@@ -27,6 +27,6 @@ function topTerms(g, x, n) {
   Object.values((g && g.t) || {}).forEach((t) => add(t.w, t.n));
   return [...sc.values()].sort((a, b) => b.v - a.v).slice(0, n).map((x) => x.w);
 }
-// 3+ dafa sahi nikla aur student ne wapas nahi kiya = Whisper ke foran baad khud lagao
+// 3+ dafa sahi nikla aur student ne wapas nahi kiya = transcript bante hi khud lagao
 const trustedAlias = (g) => Object.fromEntries(Object.entries((g && g.alias) || {})
   .filter(([f, a]) => a.n >= 3 && !((g.deny || {})[`${f}→${a.to}`])).map(([f, a]) => [f, a.to]));

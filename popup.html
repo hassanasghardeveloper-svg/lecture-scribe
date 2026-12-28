@@ -99,9 +99,9 @@
   .tab[aria-selected="true"] { color: var(--p600); }
   .tab[aria-selected="true"]::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; background: var(--p600); }
   .tab .has { display: inline-block; width: 6px; height: 6px; margin-left: 5px; border-radius: 50%; background: var(--p600); vertical-align: 2px; }
-  .search { margin: 0 0 6px auto; display: flex; align-items: center; gap: 6px; height: 32px; width: 120px; padding: 0 10px;
+  .search { margin: 0 0 6px auto; display: flex; align-items: center; gap: 6px; height: 32px; width: 96px; padding: 0 10px;
     border: 1px solid var(--g300); border-radius: 8px; background: var(--white); color: var(--g500); transition: width .2s; }
-  .search:focus-within { width: 132px; border-color: var(--p300); box-shadow: var(--ring); }
+  .search:focus-within { width: 104px; border-color: var(--p300); box-shadow: var(--ring); }
   .search svg { width: 15px; height: 15px; }
   .search input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; font-size: 13px; color: var(--g900); }
   .search input:focus-visible { box-shadow: none; }
@@ -156,6 +156,15 @@
   .spinner { width: 20px; height: 20px; border-radius: 50%; border: 2px solid var(--p100); border-top-color: var(--p600); animation: rot .8s linear infinite; }
   @keyframes rot { to { transform: rotate(360deg); } }
 
+  .askbar { flex: none; display: flex; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--g200); }
+  .askbar[hidden], .search[hidden] { display: none; }
+  .askbar input { flex: 1; min-width: 0; height: 38px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--g300); font: 400 13.5px var(--sans); color: var(--g900); }
+  .askbar input::placeholder { color: var(--g500); }
+  .askbar input:focus { outline: 0; border-color: var(--p300); box-shadow: var(--ring); }
+  .askbar .primary { flex: none; height: 38px; padding: 0 14px; font-size: 13px; }
+  .qa .me { margin: 14px 16px 2px; padding: 8px 12px; border-radius: 8px; background: var(--p50); color: var(--g900); font-size: 13.5px; font-weight: 600; overflow-wrap: anywhere; }
+  .qa .wait, .qa .bad { margin: 8px 16px 12px; font-size: 13px; color: var(--g500); }
+  .qa .bad { color: var(--red700); }
   .foot { flex: none; display: flex; align-items: center; gap: 6px; padding: 8px 14px; border-top: 1px solid var(--g200); background: var(--g50); }
   .btn { height: 32px; display: inline-flex; align-items: center; gap: 6px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--g300);
     background: var(--white); font-size: 12.5px; font-weight: 600; color: var(--g700); box-shadow: var(--shadow); }
@@ -175,6 +184,13 @@
   .group small { font-weight: 500; color: var(--g500); }
   .item { display: grid; grid-template-columns: 20px 1fr auto; gap: 10px; align-items: center; padding: 10px 8px 10px 14px; border-bottom: 1px solid var(--g100); }
   .item:hover { background: var(--p25); }
+  .pick { width: 18px; height: 18px; margin: 0; accent-color: var(--p600); cursor: pointer; }
+  .pick:disabled { cursor: default; }
+  .group label { display: flex; align-items: center; gap: 10px; cursor: pointer; }
+  .selbar { flex: none; padding: 10px 14px; border-top: 1px solid var(--g200); background: var(--p50); }
+  .selbar .r { display: flex; align-items: center; gap: 6px; }
+  .selbar .info { font-size: 12.5px; color: var(--g700); margin-bottom: 8px; }
+  .selbar select { flex: 1; min-width: 0; height: 32px; padding: 0 8px; border: 1px solid var(--g300); border-radius: 8px; background: var(--white); font-size: 13px; }
   .item.cur { background: var(--p25); box-shadow: inset 3px 0 0 var(--p600); }
   .chk { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; background: var(--p600); color: #fff; }
   .chk svg { width: 12px; height: 12px; stroke-width: 3; }
@@ -202,7 +218,6 @@
   .f input, .f select, .f textarea { width: 100%; height: 38px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--g300);
     background: var(--white); font-size: 13.5px; font-weight: 400; color: var(--g900); box-shadow: var(--shadow); outline: none; }
   .f textarea { height: auto; min-height: 56px; padding: 8px 12px; resize: vertical; font: 400 12px/1.5 Consolas, monospace; }
-  #keys:not(:focus) { -webkit-text-security: disc; }
   .f select { appearance: none; cursor: pointer; padding-right: 32px;
     background: var(--white) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M1 1.5l5 5 5-5' stroke='%23667085' stroke-width='1.7' fill='none' stroke-linecap='round'/%3E%3C/svg%3E") no-repeat right 12px center; }
   .f input:focus, .f select:focus, .f textarea:focus { border-color: var(--p300); box-shadow: var(--ring); }
@@ -219,6 +234,7 @@
     padding: 8px 14px; border-radius: 8px; background: var(--navy); color: #fff; font-size: 13px; font-weight: 500;
     box-shadow: 0 12px 16px -4px rgba(16,24,40,.12); transition: .18s ease; width: max-content; max-width: calc(100% - 28px); text-align: center; }
   .toast.show { opacity: 1; transform: translate(-50%, 0); }
+  body:has(#vLib:not([hidden]) #selBar:not([hidden])) .toast { bottom: 100px; }
 
   @media (prefers-reduced-motion: reduce) { *, *::after { animation: none !important; transition-property: opacity, background-color, color !important; }
     .toast, .toast.show { transform: translate(-50%, 0); } }
@@ -266,7 +282,7 @@
       <div class="actions">
         <button class="primary" id="rec"><svg id="recIcon"><use href="#i-rec"/></svg><span id="recLabel">Start recording</span></button>
         <button class="secondary" id="fresh" title="Purana transcript rehne do, bilkul naya alag banao" hidden>Naya</button>
-        <button class="secondary" id="retry" title="Jo hisse Groq par fail hue, unka audio mehfooz hai — dobara bhejo" hidden><svg><use href="#i-redo"/></svg><span id="retryLabel">Dobara</span></button>
+        <button class="secondary" id="retry" title="Jo hisse fail hue, unka audio mehfooz hai — dobara bhejo" hidden><svg><use href="#i-redo"/></svg><span id="retryLabel">Dobara</span></button>
         <button class="secondary" id="cap" title="YouTube video ka apna transcript — recording ki zaroorat nahi" hidden><svg><use href="#i-doc"/></svg>Captions</button>
       </div>
     </section>
@@ -276,8 +292,9 @@
         <button class="tab" role="tab" id="tab-t" aria-controls="pane" data-v="t" aria-selected="true">Transcript</button>
         <button class="tab" role="tab" id="tab-n" aria-controls="pane" data-v="n" aria-selected="false" tabindex="-1">Notes<i class="has" id="hasN" hidden></i></button>
         <button class="tab" role="tab" id="tab-q" aria-controls="pane" data-v="q" aria-selected="false" tabindex="-1">Quiz<i class="has" id="hasQ" hidden></i></button>
+        <button class="tab" role="tab" id="tab-a" aria-controls="pane" data-v="a" aria-selected="false" tabindex="-1">Poocho</button>
       </div>
-      <label class="search"><svg><use href="#i-search"/></svg><input id="q" type="search" placeholder="Search" aria-label="Search"></label>
+      <label class="search" id="qBox"><svg><use href="#i-search"/></svg><input id="q" type="search" placeholder="Search" aria-label="Search"></label>
     </div>
     <div class="sbar" id="sbar" hidden>
       <span class="sinfo" id="sinfo"></span><span class="pos" id="pos"></span>
@@ -285,6 +302,10 @@
       <button class="nav" id="next" title="Agla (Enter)" aria-label="Agla nateeja"><svg><use href="#i-dn"/></svg></button>
     </div>
     <div class="pane" id="pane" role="tabpanel" aria-labelledby="tab-t" tabindex="0"></div>
+    <form class="askbar" id="askBar" hidden>
+      <input id="askQ" maxlength="500" autocomplete="off" placeholder="Lecture ke bare mein sawal likho" aria-label="Lecture ke bare mein sawal">
+      <button class="primary" id="askGo" type="submit">Poocho</button>
+    </form>
     <div class="foot">
       <button class="btn" id="copy"><svg><use href="#i-copy"/></svg>Copy</button>
       <button class="btn" id="dl"><svg><use href="#i-down"/></svg><span id="dlLabel">.txt</span></button>
@@ -300,7 +321,16 @@
     <div class="head"><button class="back" data-back aria-label="Wapas"><svg><use href="#i-back"/></svg></button><h2>Library</h2></div>
     <label class="search lsearch"><svg><use href="#i-search"/></svg><input id="lq" type="search" placeholder="Lecture ya koi lafz dhundo" aria-label="Library search"></label>
     <div class="lib" id="lib"></div>
-    <div class="foot">
+    <div class="selbar" id="selBar" hidden>
+      <div class="info" id="selInfo" aria-live="polite"></div>
+      <div class="r">
+        <select id="selWhat" aria-label="Kya copy karna hai"><option value="t">Transcript</option><option value="n">Notes</option><option value="tn">Notes + Transcript</option><option value="q">Quiz</option></select>
+        <button class="btn" id="selCopy"><svg><use href="#i-copy"/></svg>Copy</button>
+        <button class="btn" id="selDl" title="Sab ek .txt file mein — kisi bhi AI ko do"><svg><use href="#i-down"/></svg>Ek file</button>
+        <button class="btn" id="selX" title="Selection hatao" aria-label="Selection hatao"><svg><use href="#i-x"/></svg></button>
+      </div>
+    </div>
+    <div class="foot" id="libFoot">
       <button class="btn" id="bak" title="Saare lectures ek file mein (API key shamil nahi)"><svg><use href="#i-down"/></svg>Backup</button>
       <button class="btn" id="rst" title="Backup file se lectures wapas laao"><svg><use href="#i-up"/></svg>Restore</button>
       <input type="file" id="rstFile" accept=".json,application/json" hidden>
@@ -324,8 +354,6 @@
         <h3>Transcript<small>iSkills par course aur lecture khud pehchana jata hai</small></h3>
         <label class="f">Zabaan
           <select id="lang"><option value="ur-roman">Roman Urdu</option><option value="ur">Urdu</option><option value="hi">Hindi</option><option value="en">English</option><option value="auto">Auto detect</option></select></label>
-        <label class="f">Model
-          <select id="model"><option value="whisper-large-v3">Large v3 — accurate</option><option value="whisper-large-v3-turbo">Turbo — tez (Urdu mein ghalti zyada)</option></select></label>
         <label class="f full">Khaas lafz (spelling sahi aaye)<input id="words" placeholder="Course ke English/technical lafz, comma se"><span class="fhint">Course ke English lafz jo sir bolte hain, comma se. Misaal: SEO, keyword, backlink. Khaali bhi chhor sakte ho.</span></label>
       </div>
       <div class="sgroup">
@@ -335,14 +363,12 @@
         <p class="help">File ka naam: <b id="fnEx">LEC-L5-Lecture title.txt</b></p>
       </div>
       <div class="sgroup">
-        <h3>Groq<small>Free limit: ek account ≈ 2 ghante audio har ghante</small></h3>
-        <label class="f full" id="keyBox">API keys — har line mein ek
-          <textarea id="keys" rows="2" placeholder="gsk_..." spellcheck="false"></textarea><span class="fhint">Free key: <a href="https://console.groq.com/keys" target="_blank" rel="noopener">console.groq.com/keys</a> → sign in → Create API Key → copy → yahan paste</span><span class="fhint" id="keyStat" aria-live="polite"></span></label>
+        <h3>Gemini<small>Transcript, notes aur quiz sab isi se bante hain</small></h3>
+        <label class="f full" id="keyBox">Gemini API key
+          <input id="gem" type="password" autocomplete="off" placeholder="Yahan paste karo" spellcheck="false"><span class="fhint">Free key: <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> → Create API key → copy → yahan paste.</span><span class="fhint" id="gemStat" aria-live="polite"></span></label>
+        <p class="help">Free key par Google lecture ki awaaz apne products behtar karne ke liye istemal kar sakta hai.</p>
         <label class="f">Chunk size
           <select id="chunk"><option value="60">1 min</option><option value="120">2 min</option><option value="300">5 min</option></select></label>
-        <label class="f">Parallel requests
-          <select id="parallel"><option value="1">1</option><option value="2">2</option><option value="3">3</option></select></label>
-        <p class="help">Kai lectures ek saath record karne ho to <b>doosre Groq account</b> ki key daalo (ek hi account ki 2 keys se limit nahi barhti).</p>
       </div>
       <p class="byline">Lecture Scribe · Made by <b>Hassan Asghar</b></p>
     </div>

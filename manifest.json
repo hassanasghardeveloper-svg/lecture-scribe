@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Lecture Scribe",
-  "version": "2.1",
-  "description": "Lecture ki video tez speed (1.5x) par record karke Urdu/English transcript, notes aur quiz banata hai (Groq Whisper).",
+  "version": "3.0",
+  "description": "Lecture ki video tez speed (1.5x) par record karke Urdu/English transcript, notes aur quiz banata hai (Google Gemini).",
   "permissions": [
     "tabCapture",
     "offscreen",
@@ -13,7 +13,7 @@
     "alarms"
   ],
   "host_permissions": [
-    "https://api.groq.com/*",
+    "https://generativelanguage.googleapis.com/*",
     "<all_urls>"
   ],
   "background": {

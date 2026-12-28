@@ -1,7 +1,7 @@
-// Lecture Scribe — popup (shared.js se: K, two, ts, lineTxt, GROQ, LLM)
+// Lecture Scribe — popup (shared.js se: K, two, ts, lineTxt, Gemini)
 const $ = (id) => document.getElementById(id);
 const store = chrome.storage.local;
-const DEF = { rate: "1.5", onend: "stop", lang: "ur-roman", model: "whisper-large-v3", chunk: "120", parallel: "2",
+const DEF = { rate: "1.5", onend: "stop", lang: "ur-roman", chunk: "120",
   course: "", code: "LEC", words: "" };
 const FIELDS = Object.keys(DEF);
 const KNOWN = {}; // course -> file code
@@ -17,10 +17,7 @@ const toSrt = (lines) => {
     .map((l) => `${++n}\n${srtT(l.s)} --> ${srtT(Math.max(l.e || 0, l.s + 1))}\n${l.t}\n`).join("\n");
 };
 const cleanTitle = (t = "") => t.replace(/\s*[|\-–—]\s*(i\s?skills|watch|youtube).*$/i, "").replace(/^\(\d+\)\s*/, "").trim() || "Untitled";
-const parseKeys = () => {
-  const k = $("keys").value.split(/[\s,]+/).filter((x) => x.length > 20);
-  return [...new Set(k)];
-};
+const gemKey = () => $("gem").value.trim();
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const svg = (id) => { const s = document.createElementNS("http://www.w3.org/2000/svg", "svg"); const u = document.createElementNS("http://www.w3.org/2000/svg", "use"); u.setAttribute("href", "#" + id); s.append(u); return s; };
 const lecTag = (s) => (s.lec ? `L${s.lec}` : ""); // har jagah ek jaisa: L5 (input bhi "5" dikhata hai)
@@ -34,10 +31,10 @@ const codeFor = (course) => {
   const w = name.replace(/[^A-Za-z0-9 ]/g, " ").split(/\s+/).filter(Boolean);
   return (w.length > 1 ? w.slice(0, 3).map((x) => x[0]).join("") : (w[0] || "LEC").slice(0, 3)).toUpperCase();
 };
-// Groq/Chrome ki English ghaltiyan -> aam zabaan + agla qadam
+// Google/Chrome ki English ghaltiyan -> aam zabaan + agla qadam
 const friendly = (m = "") =>
-  /429|rate.?limit/i.test(m) ? "Groq ki limit poori ho gayi — thora ruko (ya Settings mein doosre account ki key daalo). Audio mehfooz hai, baad mein \"Dobara\" dabao."
-  : /401|invalid.?api|ghalat/i.test(m) ? "Groq key ghalat hai — Settings mein dobara paste karo."
+  /429|rate.?limit/i.test(m) ? "Gemini ki limit poori ho gayi — thora ruko. Audio mehfooz hai, baad mein \"Dobara\" dabao."
+  : /401|invalid.?api|ghalat/i.test(m) ? "Gemini key ghalat hai — Settings mein dobara paste karo."
   : /fetch|network|internet|Failed to fetch/i.test(m) ? "Internet nahi mila — connection check karo, phir \"Dobara\" dabao."
   : /413|too large/i.test(m) ? "Audio hissa bohat bara tha — Settings mein Chunk size 1 min karo."
   : m.replace(/^Error:\s*/, "");
@@ -93,7 +90,7 @@ function normMap(text) {
 const norm = (t) => normMap(t).out;
 const words = (t) => norm(t).split(/[\s,.?!]+/).filter((w) => w.length > 0);
 
-// Roman Urdu / English query -> Urdu script (Groq se, ek dafa per query, cache)
+// Roman Urdu / English query -> Urdu script (Gemini se, ek dafa per query, cache)
 const translit = {};
 let tlT;
 const hasUrdu = (t) => /[؀-ۿ]/.test(t);
@@ -102,19 +99,18 @@ function wantTranslit(q, s) {
   if (!(s?.lines || []).some((l) => hasUrdu(typeof l === "string" ? l : l.t || ""))) return;
   clearTimeout(tlT);
   tlT = setTimeout(async () => {
-    const key = parseKeys()[0];
+    const key = gemKey();
     if (!key || $("q").value.trim() !== q) return;
     translit[q] = "pending";
     painted = ""; render();
     try {
-      const r = await fetch(`${GROQ}/chat/completions`, {
+      const r = await fetch(`${GEMINI}/models/${GEM_LLM}:generateContent`, {
         method: "POST",
-        headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ model: LLM, temperature: 0, reasoning_effort: "low", messages: [
-          { role: "system", content: "User Roman Urdu ya English mein search query likhta hai. Batao ye lafz Urdu transcript (Urdu script) mein kaise likha hoga. English technical words ko Urdu script mein jaise bole jate hain waise likho (e.g. thumbnail -> تھمب نیل, تھمبنیل). Sirf 1-4 variants, comma se alag, aur kuch nahi." },
-          { role: "user", content: q }] }),
+        headers: { "x-goog-api-key": key, "Content-Type": "application/json" },
+        body: JSON.stringify({ generationConfig: { temperature: 0 }, contents: [{ role: "user", parts: [{ text: q }] }], systemInstruction: { parts: [{ text:
+          "User Roman Urdu ya English mein search query likhta hai. Batao ye lafz Urdu transcript (Urdu script) mein kaise likha hoga. English technical words ko Urdu script mein jaise bole jate hain waise likho (e.g. thumbnail -> تھمب نیل, تھمبنیل). Sirf 1-4 variants, comma se alag, aur kuch nahi." }] } }),
       });
-      const t = r.ok ? (await r.json()).choices[0].message.content : "";
+      const t = r.ok ? ((await r.json()).candidates?.[0]?.content?.parts || []).map((x) => x.text || "").join("") : "";
       translit[q] = t.split(/[,\n،]/).map((x) => x.trim()).filter(hasUrdu).slice(0, 4);
     } catch (e) {
       translit[q] = [];
@@ -280,7 +276,7 @@ function show(v) {
   $("goLib").classList.toggle("on", v === "vLib");
   $("goSet").classList.toggle("on", v === "vSet");
   if (v === "vLib") renderLib();
-  if (v === "vSet") checkKeys();
+  if (v === "vSet") checkGem();
   if (v === "vMain") { painted = ""; render(); }
 }
 $("goLib").onclick = () => show($("vLib").hidden ? "vLib" : "vMain");
@@ -369,7 +365,7 @@ function heroRec(s, m = {}) {
   $("bar").style.width = (p * 100).toFixed(1) + "%";
   $("bar").classList.toggle("indet", !m.dur && !m.stopping);
   const st = [];
-  if (m.stopping) st.push(el("span", "warn", m.pending ? `Aakhri ${m.pending} hisse Groq par…` : "Save ho raha…"));
+  if (m.stopping) st.push(el("span", "warn", m.pending ? `Aakhri ${m.pending} hisse ban rahe…` : "Save ho raha…"));
   else {
     const r = el("span", "recd"); r.append(el("i", "dot"), ts(m.el)); st.push(r);
     if (m.dur) { const v = el("span"); v.append(el("b", null, ts(m.cur)), ` / ${ts(m.dur)}`); st.push(v); }
@@ -425,8 +421,25 @@ function empty(icon, big, small, action) {
   return box;
 }
 
+// "Poocho" tab: sawal jawab, neeche sab se naya
+const waiting = (s) => (s?.asking && Date.now() - s.asking.at < 180e3 ? s.asking.q : ""); // 3 min se purana = service worker band ho gaya tha
+function qaView(s) {
+  const box = el("div", "qa"), w = waiting(s);
+  for (const x of s.qa || []) box.append(el("div", "me", x.q), x.err ? el("div", "bad", friendly(x.err)) : md(x.a, null, false));
+  if (w) box.append(el("div", "me", w), el("div", "wait", "Lecture mein dekh raha…"));
+  return box;
+}
+$("askBar").onsubmit = async (e) => {
+  e.preventDefault();
+  const q = $("askQ").value.trim();
+  if (!q || !cur || waiting(cur)) return;
+  if (!gemKey()) return askKey();
+  $("askQ").value = "";
+  await send({ cmd: "ask", sid: cur.sid, q });
+};
+
 function renderReader(s) {
-  const q = $("q").value.trim();
+  const q = mode === "a" ? "" : $("q").value.trim();
   wantTranslit(q, s);
   const m = matcher(q);
   const tl = translit[q];
@@ -437,20 +450,23 @@ function renderReader(s) {
   $("hasN").hidden = !s?.notes;
   $("hasQ").hidden = !s?.quiz;
   $("srt").hidden = mode !== "t";
+  $("qBox").hidden = mode === "a";
+  $("askBar").hidden = mode !== "a" || !n;
+  $("askGo").disabled = !!waiting(s);
   $("dlLabel").textContent = mode === "t" ? ".txt" : ".md";
-  const text = mode === "t" ? n : mode === "n" ? s?.notes : s?.quiz;
+  const text = mode === "t" ? n : mode === "n" ? s?.notes : mode === "a" ? s?.qa?.some((x) => x.a) : s?.quiz;
   $("copy").disabled = $("dl").disabled = !text;
   $("srt").disabled = !lines.some((l) => l.t && l.s != null);
-  $("regen").hidden = mode === "t" || !text || !!s?.recording;
+  $("regen").hidden = mode === "t" || mode === "a" || !text || !!s?.recording;
   $("regen").disabled = !!s?.busy;
   const nfx = lines.reduce((k, l) => k + ((l && l.fx) || []).filter((f) => !f.off).length, 0);
   $("count").textContent = s ? `${[lecTag(s), n + " lines", nfx ? nfx + " lafz theek" : ""].filter(Boolean).join(" · ")}` : "";
   $("fix").hidden = mode !== "t" || !n || !!s?.recording || lines.some((l) => typeof l === "string");
   $("fix").disabled = !!s?.busy;
   $("fixLabel").textContent = s?.busy === "fix" ? "Theek ho raha…" : s?.fixed ? (showOrig ? "Theek wala" : "Asal") : "Lafz theek";
-  $("fix").title = s?.fixed ? "Groq ke theek kiye lafz / Whisper ka asal text — dono dekh sakte ho" : "Ghalat sune English lafz (jaise ٹیپیٹر → chapter) Groq se theek karwao. Har lafz click se wapas.";
+  $("fix").title = s?.fixed ? "Theek kiye lafz / asal text — dono dekh sakte ho" : "Ghalat sune English lafz (jaise ٹیپیٹر → chapter) Gemini se theek karwao. Har lafz click se wapas.";
 
-  const key = [s?.sid, mode, q, JSON.stringify(tl || ""), lines.length, s?.notes?.length, s?.quiz?.length, s?.busy, s?.busy && s.status, s?.recording, nfx, s?.fixed, showOrig].join("|");
+  const key = [s?.sid, mode, q, JSON.stringify(tl || ""), lines.length, s?.notes?.length, s?.quiz?.length, s?.busy, s?.busy && s.status, s?.recording, nfx, s?.fixed, showOrig, s?.qa?.at(-1)?.at, waiting(s)].join("|");
   if (key === painted) return;
   painted = key;
   const pane = $("pane");
@@ -481,7 +497,7 @@ function renderReader(s) {
           t.onclick = () => send({ cmd: "seek", sid: s.sid, t: l.s });
         } else t = el("span", "ts", stamp);
         const tx = el("div", "tx" + (/[؀-ۿ]/.test(txt) ? "" : " lat") + (l.low ? " low" : ""));
-        if (l.low) tx.title = "Whisper ko is line par shak hai — video se mila lo";
+        if (l.low) tx.title = "Is line par shak hai — video se mila lo";
         if (!q && !showOrig && l.fx && l.fx.some((f) => !f.off)) fxRender(tx, l, s.sid);
         else hl(tx, showOrig && l.o ? l.o : txt, ranges);
         row.append(t, tx);
@@ -490,6 +506,9 @@ function renderReader(s) {
       if (q && !hits) body = empty(tl === "pending" ? "spin" : "i-search", tl === "pending" ? "Urdu mein bhi dhoond raha…" : "Kuch nahi mila",
         tl === "pending" ? "" : `"${q}" is lecture mein nahi mila. Koi aur lafz, ya Urdu mein likh kar try karo.`);
     }
+  } else if (mode === "a") {
+    body = s.qa?.length || waiting(s) ? qaView(s)
+      : empty("i-spark", "Lecture se poocho", n ? "Jo samajh na aaye neeche likho. Jawab isi lecture se aayega, waqt ke saath." : "Pehle lecture record karo, phir us ke bare mein sawal poocho.");
   } else {
     const kind = mode === "n" ? "notes" : "quiz";
     const src = mode === "n" ? s.notes : s.quiz;
@@ -508,6 +527,7 @@ function renderReader(s) {
     }
   }
   pane.replaceChildren(body);
+  if (mode === "a") pane.querySelector(".me:nth-last-child(2)")?.scrollIntoView({ block: "start" }); // naya sawal upar, jawab poora nazar aaye
   if (mode === "t" && s?.recording && !q && wasEnd) pane.scrollTop = 1e9;
 
   // search bar: kitne mile, Urdu variants, upar/neeche
@@ -569,8 +589,7 @@ $("fresh").onclick = () => {
 $("rec").onclick = async () => {
   if (cur?.recording) return send({ cmd: "stop", sid: cur.sid });
   if (!fresh && doneHere() && isComplete(cur)) { mode = "n"; painted = ""; return render(); } // poora bana: notes kholo
-  const keys = parseKeys();
-  if (!keys.length) return askKey();
+  if (!gemKey()) return askKey();
   const c = await store.get([...FIELDS, "mute"]);
   FIELDS.forEach((f) => (c[f] = c[f] || DEF[f]));
   page = (await readPage()) || page; // lecture badal gaya ho to taaza naam
@@ -590,11 +609,11 @@ $("rec").onclick = async () => {
     $("rec").disabled = true; // jawab aane tak dobara click nahi
     const streamId = await chrome.tabCapture.getMediaStreamId({ targetTabId: tab.id });
     const r = await send({
-      cmd: "start", streamId, tabId: tab.id, title, lesson: page?.lesson || "", url: tab.url, keys,
+      cmd: "start", streamId, tabId: tab.id, title, lesson: page?.lesson || "", url: tab.url, gem: gemKey(),
       course, code, lec, lang: c.lang, alias: trustedAlias(g),
-      // khud likhe lafz + title + course mein seekhe hue — Whisper prompt mein (budget offscreen karta hai)
-      words: topTerms(g, { words: c.words.trim(), title, lesson: page?.lesson }, 40).join(", "), model: c.model,
-      rate: +c.rate, chunkSec: +c.chunk, mute: !!c.mute, parallel: +c.parallel, playlist: c.onend === "next", resume,
+      // khud likhe lafz + title + course mein seekhe hue ("Lafz theek" inhein istemal karta hai)
+      words: topTerms(g, { words: c.words.trim(), title, lesson: page?.lesson }, 40).join(", "),
+      rate: +c.rate, chunkSec: +c.chunk, mute: !!c.mute, playlist: c.onend === "next", resume,
     });
     if (resume && !r?.error) toast("Purane transcript mein aage jud raha — video jahan ruki thi wahan le ja raha");
     $("rec").disabled = false;
@@ -620,19 +639,18 @@ $("cap").onclick = async () => {
   toast(`${r.n} lines mil gayin ✓`);
 };
 
-// Fail hue hisse (IndexedDB mein mehfooz audio) dobara Groq ko bhejo
+// Fail hue hisse (IndexedDB mein mehfooz audio) dobara bhejo
 $("retry").onclick = async () => {
-  const keys = parseKeys();
-  if (!keys.length) return toast("Pehle Groq API key daalo");
+  if (!gemKey()) return askKey();
   if (!cur) return;
   if (retryBusy) return;
-  const c = await store.get(["parallel", "model", "lang", "words"]);
+  const c = await store.get(["lang", "words"]);
   retryBusy = { sid: cur.sid, st: cur.status };
   $("retry").disabled = true;
   $("retryLabel").textContent = "Bhej raha…";
   toast("Fail hisse dobara bhej raha…");
-  await send({ cmd: "retry", sid: cur.sid, keys, parallel: +(c.parallel || DEF.parallel),
-    o: { model: c.model || DEF.model, lang: c.lang || DEF.lang, words: (c.words || DEF.words).trim() } });
+  await send({ cmd: "retry", sid: cur.sid, gem: gemKey(),
+    o: { lang: c.lang || DEF.lang, words: (c.words || DEF.words).trim() } });
 };
 
 
@@ -641,8 +659,8 @@ function askKey() {
   firstRun = true;
   show("vSet");
   $("keyBox").scrollIntoView({ block: "start" });
-  $("keys").focus();
-  toast("Shuru karne ke liye free Groq key paste karo — link dabbe ke neeche");
+  $("gem").focus();
+  toast("Shuru karne ke liye free Gemini key paste karo — link dabbe ke neeche");
 }
 let showOrig = false;
 // theek kiya lafz hara (dotted) — click = wapas, aur is course mein dobara nahi lagega
@@ -666,11 +684,10 @@ $("fix").onclick = () => {
   llm("fix");
 };
 async function llm(kind) {
-  const keys = parseKeys();
-  if (!keys.length) return toast("Pehle Groq API key daalo");
+  if (!gemKey()) return askKey();
   if (!cur) return;
   mode = { notes: "n", quiz: "q", fix: "t" }[kind];
-  await send({ cmd: "llm", kind, sid: cur.sid, keys });
+  await send({ cmd: "llm", kind, sid: cur.sid });
 }
 $("regen").onclick = () => llm(mode === "n" ? "notes" : "quiz");
 
@@ -682,8 +699,8 @@ function download(content, name) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
-const currentText = () => !cur ? "" : mode === "n" ? cur.notes || "" : mode === "q" ? cur.quiz || "" : (cur.lines || []).map((l) => lineTxt(l)).join("\n").trim();
-$("dl").onclick = () => cur && download(currentText(), fileBase(cur) + (mode === "t" ? ".txt" : mode === "n" ? " - NOTES.md" : " - QUIZ.md"));
+const currentText = () => !cur ? "" : mode === "n" ? cur.notes || "" : mode === "q" ? cur.quiz || "" : mode === "a" ? (cur.qa || []).filter((x) => x.a).map((x) => `## ${x.q}\n${x.a}`).join("\n\n") : (cur.lines || []).map((l) => lineTxt(l)).join("\n").trim();
+$("dl").onclick = () => cur && download(currentText(), fileBase(cur) + (mode === "t" ? ".txt" : mode === "n" ? " - NOTES.md" : mode === "a" ? " - SAWAL.md" : " - QUIZ.md"));
 $("srt").onclick = () => cur && download(toSrt(cur.lines || []), fileBase(cur) + ".srt");
 // Notes/Quiz rich text mein copy — Notion/Google Docs mein headings aur bullets saath jate hain
 $("copy").onclick = async () => {
@@ -700,6 +717,79 @@ $("copy").onclick = async () => {
   toast("Copy ho gaya");
 };
 
+// ---------- library: kai lectures ek saath (copy / ek file) ----------
+const picked = new Set(); // sids; search badalne par bhi qaim
+const byLec = (a, b) => (a.lec || 999) - (b.lec || 999) || a.created - b.created;
+const lecBody = (s, what) => {
+  const t = (s.lines || []).map((l) => lineTxt(l)).join("\n").trim();
+  if (what === "tn") return [s.notes && "--- NOTES ---\n" + s.notes.trim(), t && "--- TRANSCRIPT ---\n" + t].filter(Boolean).join("\n\n");
+  return what === "t" ? t : ((what === "n" ? s.notes : s.quiz) || "").trim();
+};
+async function bundle() {
+  const what = $("selWhat").value;
+  const { index = [], ...got } = await store.get(["index", ...[...picked].map(K)]);
+  const order = [...new Set(index.map((i) => got[K(i)]?.course || ""))]; // Library wali course tarteeb
+  const all = [...picked].map((i) => got[K(i)]).filter(Boolean)
+    .sort((a, b) => order.indexOf(a.course || "") - order.indexOf(b.course || "") || byLec(a, b));
+  const use = all.map((s) => ({ s, body: lecBody(s, what) })).filter((x) => x.body);
+  const name = (s) => [lecTag(s), s.title].filter(Boolean).join(": ");
+  const text = use.length < 2 ? use.map(({ s, body }) => `# ${name(s)}\n\n${body}`).join("")
+    : `${use.length} LECTURES\n${use.map(({ s }, i) => `${i + 1}. ${name(s)}${s.course ? ` (${s.course})` : ""}`).join("\n")}\n\n`
+      + use.map(({ s, body }, i) => `${"=".repeat(60)}\n# LECTURE ${i + 1}/${use.length} - ${name(s)}\n${s.course ? `Course: ${s.course}\n` : ""}${"=".repeat(60)}\n\n${body}`).join("\n\n\n");
+  return { what, text, use: use.map((x) => x.s), skipped: all.filter((s) => !use.some((x) => x.s === s)) };
+}
+const WHAT = { t: "transcript", n: "notes", q: "quiz", tn: "text" };
+let selRun = 0;
+async function selBar() {
+  $("selBar").hidden = !picked.size;
+  $("libFoot").hidden = !!picked.size;
+  const run = ++selRun;
+  if (!picked.size) return;
+  const b = await bundle();
+  if (run !== selRun) return; // is dauran selection badal gayi
+  const w = b.text.split(/\s+/).filter(Boolean).length;
+  $("selInfo").textContent = `${picked.size} select · ${w.toLocaleString("en")} lafz`
+    + (b.skipped.length ? ` · ${b.skipped.length} mein ${WHAT[b.what]} nahi (${b.skipped.map((s) => lecTag(s) || s.title.slice(0, 15)).slice(0, 4).join(", ")}${b.skipped.length > 4 ? "…" : ""})` : "");
+  $("selCopy").disabled = $("selDl").disabled = !b.use.length;
+}
+// checkbox jagah par hi update hon — list dobara banane se focus aur scroll kho jata hai
+function syncPicks() {
+  document.querySelectorAll("#lib .pick[data-sid]").forEach((c) => (c.checked = picked.has(c.dataset.sid)));
+  document.querySelectorAll("#lib .pick[data-sids]").forEach((c) => {
+    const ids = c.dataset.sids.split(" ").filter(Boolean), n = ids.filter((i) => picked.has(i)).length;
+    c.checked = !!n && n === ids.length;
+    c.indeterminate = n > 0 && n < ids.length;
+  });
+  selBar();
+}
+function pickBox(label, ids, data) {
+  const c = el("input", "pick");
+  c.type = "checkbox";
+  c.dataset[data] = ids.join(" ");
+  c.disabled = !ids.length;
+  c.setAttribute("aria-label", label);
+  c.onchange = () => { ids.forEach((i) => (c.checked ? picked.add(i) : picked.delete(i))); syncPicks(); };
+  return c;
+}
+$("selWhat").onchange = selBar;
+$("selX").onclick = () => { picked.clear(); syncPicks(); };
+$("selCopy").onclick = async () => {
+  const b = await bundle();
+  if (!b.use.length) return;
+  try { await navigator.clipboard.writeText(b.text); toast(`${b.use.length} lectures copy ho gaye`); }
+  catch (e) { toast("Copy nahi hua — \"Ek file\" se download kar lo"); }
+};
+$("selDl").onclick = async () => {
+  const b = await bundle();
+  if (!b.use.length) return;
+  const suf = { t: "", n: " - NOTES", q: " - QUIZ", tn: " - NOTES+TRANSCRIPT" }[b.what];
+  const codes = [...new Set(b.use.map((s) => s.code || ""))];
+  const base = b.use.length === 1 ? fileBase(b.use[0])
+    : `${codes.length === 1 && codes[0] ? codes[0].replace(/[\\/:*?"<>|]+/g, " ") : "LectureScribe"} - ${b.use.length} lectures`;
+  download(b.text, base + suf + ".txt");
+  toast(`${b.use.length} lectures ek file mein — ab kisi bhi AI ko de do`);
+};
+
 // ---------- library ----------
 async function renderLib() {
   const q = $("lq").value.trim();
@@ -707,6 +797,7 @@ async function renderLib() {
   // "meta" = har lecture ka chhota khulasa; poore transcripts sirf 2+ huroof ki search par parhe jate hain
   const { index = [], view, meta = {} } = await store.get(["index", "view", "meta"]);
   let list = index.map((i) => meta[i]).filter(Boolean);
+  for (const i of picked) if (!meta[i] || meta[i].recording) picked.delete(i); // delete ho gaya / record ho raha
   if (m) {
     const deep = q.length >= 2 ? await store.get(list.map((x) => K(x.sid))) : {};
     list = list.filter((x) => {
@@ -715,7 +806,7 @@ async function renderLib() {
       return s && ((s.notes && m(s.notes)) || (s.lines || []).some((l) => m(lineTxt(l))));
     });
   }
-  if (!list.length) return $("lib").replaceChildren(empty(q ? "i-search" : "i-doc", q ? "Kuch nahi mila" : "Library khaali hai", q ? "Koi aur lafz try karo." : "Jo lecture record karoge wo yahan course ke hisaab se jama hoga."));
+  if (!list.length) return selBar(), $("lib").replaceChildren(empty(q ? "i-search" : "i-doc", q ? "Kuch nahi mila" : "Library khaali hai", q ? "Koi aur lafz try karo." : "Jo lecture record karoge wo yahan course ke hisaab se jama hoga."));
   const groups = new Map();
   for (const s of list) {
     const g = s.course || "Baqi lectures";
@@ -724,14 +815,17 @@ async function renderLib() {
   }
   const out = [];
   for (const [g, items] of groups) {
-    const head = el("div", "group", g + " ");
-    head.append(el("small", null, `(${items.length})`));
+    const head = el("div", "group"), lab = el("label"), nm = el("span", null, g + " ");
+    nm.append(el("small", null, `(${items.length})`));
+    lab.append(pickBox(`${g}: sab select karo`, items.filter((s) => !s.recording).map((s) => s.sid), "sids"), nm);
+    lab.title = "Is course ke sab lectures select karo";
+    head.append(lab);
     out.push(head);
-    items.sort((a, b) => (a.lec || 999) - (b.lec || 999) || a.created - b.created);
+    items.sort(byLec);
     for (const s of items) {
       const row = el("div", "item" + (s.sid === view ? " cur" : ""));
-      const chk = el("span", "chk" + (s.recording ? " live" : ""));
-      chk.append(s.recording ? el("i") : svg("i-check"));
+      const chk = s.recording ? el("span", "chk live") : pickBox("Select: " + [lecTag(s), s.title].filter(Boolean).join(" "), [s.sid], "sid");
+      if (s.recording) chk.append(el("i"));
       const open = el("button", "open");
       const n = s.n || 0;
       const extra = [s.notes && "Notes", s.quiz && "Quiz", s.failed && `${s.failed} fail`].filter(Boolean).join(" · ");
@@ -762,6 +856,7 @@ async function renderLib() {
     }
   }
   $("lib").replaceChildren(...out);
+  syncPicks();
 }
 // ---------- Backup / Restore (extension hatane par data mit jata hai) ----------
 $("bak").onclick = async () => {
@@ -792,9 +887,9 @@ $("lq").oninput = () => { clearTimeout(lqT); lqT = setTimeout(renderLib, 300); }
 
 // ---------- settings ----------
 async function loadSettings() {
-  const c = await store.get([...FIELDS, "keys", "mute"]);
+  const c = await store.get([...FIELDS, "mute", "gem"]);
   FIELDS.forEach((f) => ($(f).value = c[f] || DEF[f]));
-  $("keys").value = c.keys || "";
+  $("gem").value = c.gem || "";
   $("mute").checked = !!c.mute;
   fnEx();
 }
@@ -803,35 +898,31 @@ const fnEx = () => ($("fnEx").textContent = `${$("code").value || "LEC"}-L5-Lect
 async function pushLive(quiet) {
   const c = await store.get([...FIELDS, "mute"]);
   FIELDS.forEach((f) => (c[f] = c[f] || DEF[f]));
-  await send({ cmd: "settings", o: { rate: +c.rate, lang: c.lang, model: c.model, words: c.words.trim(),
-    chunkSec: +c.chunk, parallel: +c.parallel, playlist: c.onend === "next", mute: !!c.mute, keys: parseKeys() } }).catch(() => null);
+  await send({ cmd: "settings", o: { rate: +c.rate, lang: c.lang, words: c.words.trim(),
+    chunkSec: +c.chunk, playlist: c.onend === "next", mute: !!c.mute, gem: gemKey() } }).catch(() => null);
   const { live = {} } = await store.get("live");
   if (!quiet) toast(Object.keys(live).length ? "Saved — chalti recording par bhi laga" : "Saved");
 }
 FIELDS.forEach((f) => $(f).addEventListener("change", async () => { await store.set({ [f]: $(f).value.trim() || DEF[f] }); fnEx(); pushLive(); }));
 $("code").addEventListener("input", fnEx);
-// Key: paste karte hi save (popup band ho jaye to bhi) + Groq se check: theek / ghalat / internet
-let keyT, firstRun = false;
-async function checkKeys() {
-  const st = $("keyStat"), raw = $("keys").value.trim(), keys = parseKeys();
+// Key: paste karte hi save (popup band ho jaye to bhi) + Google se check: theek / ghalat / internet
+let firstRun = false;
+async function checkGem() {
+  const st = $("gemStat"), key = gemKey();
   st.className = "fhint";
-  if (!raw) return (st.textContent = "");
-  if (!keys.length) { st.className = "fhint bad"; return (st.textContent = "✗ Ye key poori nahi lagti — gsk_ se shuru hoti hai, poori copy karo"); }
+  if (!key) return (st.textContent = "");
   st.textContent = "Check ho raha…";
-  const res = await Promise.all(keys.map((k) => fetch(`${GROQ}/models`, { headers: { Authorization: `Bearer ${k}` }, signal: AbortSignal.timeout(10000) })
-    .then((r) => (r.ok ? "ok" : r.status === 401 ? "bad" : "lim")).catch(() => "net")));
-  const n = (x) => res.filter((r) => r === x).length;
-  if (n("ok") === keys.length || (n("ok") && !n("bad"))) {
-    st.className = "fhint ok";
-    st.textContent = keys.length > 1 ? `✓ ${n("ok")} keys theek hain` : "✓ Key theek hai";
-    if (firstRun) { firstRun = false; page = await readPage(); toast("Key mil gayi ✓ — ab lecture chalao aur Start dabao"); show("vMain"); }
-  } else if (n("bad")) { st.className = "fhint bad"; st.textContent = `✗ ${n("bad") > 1 ? n("bad") + " keys" : "Key"} ghalat hai — Groq se dobara copy karo`; }
-  else if (n("net")) st.textContent = "Internet nahi mila — key save hai, baad mein check hogi";
-  else st.textContent = "Key save hai (Groq abhi limit par hai)";
+  const r = await fetch(`${GEMINI}/models/gemini-transcribe-1`, { headers: { "x-goog-api-key": key }, signal: AbortSignal.timeout(10000) })
+    .then((r) => (r.ok ? "ok" : r.status === 429 || r.status >= 500 ? "lim" : "bad")).catch(() => "net");
+  if (gemKey() !== key) return;
+  st.className = "fhint" + (r === "ok" ? " ok" : r === "bad" ? " bad" : "");
+  st.textContent = { ok: "✓ Gemini key theek hai", bad: "✗ Gemini key ghalat hai — dobara copy karo", net: "Internet nahi mila — key save hai", lim: "Key save hai (Google abhi busy hai)" }[r];
+  if (r === "ok" && firstRun) { firstRun = false; page = await readPage(); toast("Key mil gayi ✓ — ab lecture chalao aur Start dabao"); show("vMain"); }
 }
-$("keys").addEventListener("input", () => {
-  clearTimeout(keyT);
-  keyT = setTimeout(async () => { await store.set({ keys: $("keys").value }); pushLive(true); checkKeys(); }, 400);
+let gemT;
+$("gem").addEventListener("input", () => {
+  clearTimeout(gemT);
+  gemT = setTimeout(async () => { await store.set({ gem: gemKey() }); pushLive(true); checkGem(); }, 400);
 });
 $("mute").addEventListener("change", async () => { await store.set({ mute: $("mute").checked }); pushLive(); });
 
@@ -849,9 +940,9 @@ chrome.storage.onChanged.addListener(async (ch, area) => {
 chrome.tabs.query({ active: true, currentWindow: true }).then(async ([t]) => {
   tab = t;
   await loadSettings();
-  const { live = {}, view, keys } = await store.get(["live", "view", "keys"]);
+  const { live = {}, view, gem } = await store.get(["live", "view", "gem"]);
   if (live[tab.id] && view !== live[tab.id]) await store.set({ view: live[tab.id] });
-  if (!keys) return askKey();
+  if (!gem) return askKey();
   page = await readPage();
   vidDur = await probeDur();
   // Isi lecture/page ka transcript dikhao; doosre lecture ka purana transcript yahan confuse karta hai

@@ -3,7 +3,7 @@
 // storage.local: "s:<sid>" = ek transcript, "index" = sab sids (naya pehle), "meta" = {sid: chhota khulasa} (Library ke liye),
 //   "live" = {tabId: sid}, "view" = popup mein kaunsa dikhe, "lecs" = {courseCode: aakhri lecture no}, "jobs" = chalte notes/quiz.
 // storage.session: "m:<sid>" = live meter (har 2s) — poora transcript baar baar likhne se bachne ke liye.
-importScripts("shared.js"); // K, sleep, two, ts, lineTxt, GROQ, LLM
+importScripts("shared.js"); // K, sleep, two, ts, lineTxt, Gemini
 const get = (k) => chrome.storage.local.get(k);
 const set = (o) => chrome.storage.local.set(o);
 const getS = async (sid) => (await get(K(sid)))[K(sid)];
@@ -405,90 +405,73 @@ const del = (sid) =>
     await set({ index: rest, meta, view: view === sid ? rest[0] || null : view });
   });
 
-// ---- Notes + Quiz (Groq LLM, kai keys parallel) ----
+// ---- Notes + Quiz (Gemini Flash-Lite) ----
 const SYS = "Tum ek madadgar student ho. Urdu/Hindi class ke transcript se notes banate ho. " +
-  "Jawab sirf Roman Urdu mein (English script), saaf headings aur bullet points. " +
+  "Jawab sirf Roman Urdu mein (English script), saaf headings aur bullet points. Shuru mein koi tamheed nahi ('Zaroor, ye rahe notes' jaisi baat mat likho). " +
   "Sirf wohi likho jo transcript mein hai, apni taraf se kuch mat jodo. Timestamps [mm:ss] saath rakho jahan important baat ho.";
 
-// Groq free tier (gpt-oss-120b): ~8K tokens/MINUTE aur ~200K tokens/DIN. Groq har request ko
-// "input + max_completion_tokens" gin kar limit lagata hai — is liye jawab ki hadd hamesha bhejo,
-// warna har request limit se bari ginti hai aur 429 ka chakkar khatam nahi hota.
-// "7.66s" / "1m2.5s" / "250ms" / "2h3m" -> seconds
-const dur = (x) => {
-  if (!x) return 0;
-  let t = 0;
-  for (const [, n, u] of String(x).matchAll(/([\d.]+)\s*(ms|h|m|s)/g)) t += +n * ({ ms: 0.001, h: 3600, m: 60, s: 1 })[u];
-  return t || parseFloat(x) || 0;
-};
-// Urdu script ka 1 token ~2 haroof, Roman/English ~3.5 — andaza thora zyada rakho
-const KS = {}; // key -> { rem, at } (Groq headers se: is minute mein kitne tokens baqi, kab reset)
-
-async function chat(keys, start, system, user, sid, maxTok = 2000, label = "", json = false) {
-  let blank = 0, trunc = 0;
-  for (let i = 0; i < 40; i++) {
-    const need = estTok(system + user) + maxTok; // maxTok adhoore jawab par barhta hai
-    const key = keys[(start + i) % keys.length];
-    const st = KS[key];
-    if (st && st.rem < need && st.at > Date.now()) { // pehle se pata hai limit bharne wali hai: request bhejne se pehle ruko
-      const w = Math.ceil((st.at - Date.now()) / 1000) + 1;
-      await patch(sid, { status: `${label}Groq ki minute limit — ${w}s ruk raha…` });
-      await sleep(w * 1000);
+// Free: ~15 requests/min, ~500/din. Limit ya busy par khud rukta hai; din ka quota khatam = Error (jitna bana wo save hai).
+const GQ = { key: "", until: 0, day: false, times: [] };
+async function chat(system, user, sid, maxTok = 2000, label = "", json = false) {
+  const { gem = "" } = await get("gem");
+  if (!gem) throw new Error("Settings mein Gemini key daalo");
+  if (gem !== GQ.key) Object.assign(GQ, { key: gem, until: 0, day: false, times: [] });
+  const say = (m) => (label ? patch(sid, { status: label + m }) : null);
+  let cap = maxTok * 2 + 1000, bad = 0;
+  for (let i = 0; i < 12; i++) {
+    const w = GQ.until - Date.now();
+    if (w > 0) {
+      if (GQ.day) throw new Error("Aaj ka Gemini quota khatam — baad mein Dobara dabao (jitna bana wo save hai)");
+      await say(`Gemini limit, ${Math.ceil(w / 1000)}s ruk raha…`);
+      await sleep(w);
     }
+    GQ.times = GQ.times.filter((t) => Date.now() - t < 60000);
+    if (GQ.times.length >= 13) { await sleep(1000); i--; continue; } // 15/min ki hadd
+    GQ.times.push(Date.now());
     let r;
     try {
-      r = await fetch(`${GROQ}/chat/completions`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ model: LLM, temperature: 0.3, reasoning_effort: "low", max_completion_tokens: maxTok,
-          ...(json ? { response_format: { type: "json_object" } } : {}),
-          messages: [{ role: "system", content: system }, { role: "user", content: user }] }),
-        signal: AbortSignal.timeout(120000),
-      });
+      r = await fetch(`${GEMINI}/models/${GEM_LLM}:generateContent`, { method: "POST", signal: AbortSignal.timeout(90000),
+        headers: { "x-goog-api-key": gem, "Content-Type": "application/json" },
+        body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents: [{ role: "user", parts: [{ text: user }] }],
+          generationConfig: { temperature: 0.3, maxOutputTokens: cap, ...(json ? { responseMimeType: "application/json" } : {}) } }) });
     } catch (e) {
-      await patch(sid, { status: `${label}Internet/Groq jawab nahi de raha — dobara…` });
+      await say("Internet/Google jawab nahi de raha — dobara…");
       await sleep(5000);
       continue;
     }
-    const h = r.headers, rem = h.get("x-ratelimit-remaining-tokens");
-    if (rem != null) KS[key] = { rem: +rem, at: Date.now() + dur(h.get("x-ratelimit-reset-tokens")) * 1000 };
-    if (r.status === 429 || r.status === 413 || r.status >= 500) {
+    if (!r.ok) {
       const body = await r.text().catch(() => "");
-      const daily = /per day|TPD|RPD/i.test(body);
-      // Groq khud batata hai kitna rukna hai: retry-after header ya "try again in 1m2.5s"
-      const w = Math.max(dur(h.get("retry-after")), dur((body.match(/try again in ([\d.hms ]+)/i) || [])[1]),
-        dur(h.get("x-ratelimit-reset-tokens")), 3) + 2;
-      if (daily || w > 300) {
-        if ((i + 1) % keys.length) continue; // doosri key ka din ka quota shayad baqi ho
-        const min = Math.ceil(w / 60);
-        throw new Error(`Aaj ka Groq quota khatam — ${min > 90 ? Math.round(min / 60) + " ghante" : min + " min"} baad Dobara dabao (jitna bana wo save hai)`);
-      }
-      if (r.status === 413 && !/rate|limit/i.test(body)) throw new Error("Hissa bohat bara hai (413)");
-      if ((i + 1) % keys.length) continue; // agli key try karo
-      await patch(sid, { status: `${label}Groq limit, ${Math.round(w)}s ruk raha…` });
-      await sleep(w * 1000);
+      if (isBadKey(r.status, body)) throw new Error("Gemini key ghalat (401)");
+      if (r.status === 429) { GQ.day = /per.?day/i.test(body); GQ.until = Date.now() + gemWait(body); continue; }
+      if (r.status < 500) throw new Error(`${r.status} ${body.slice(0, 120)}`);
+      await say("Google abhi busy hai — dobara…");
+      await sleep(Math.min(3000 * (i + 1), 20000));
       continue;
     }
-    if (!r.ok) throw new Error(`${r.status} ${(await r.text()).slice(0, 120)}`);
-    const ch = (await r.json()).choices[0], out = (ch.message.content || "").trim();
-    if (ch.finish_reason === "length") { // jawab beech mein kata — aadha save mat karo, zyada jagah de kar dobara
-      if (++trunc > 1) throw new Error("Jawab hadd se lamba ho gaya — Dobara dabao (jitna bana wo save hai)");
-      maxTok = Math.min(Math.round(maxTok * 1.5), 4000);
-      continue;
-    }
-    if (out) return out;
-    if (++blank > 2) throw new Error("Groq ne khaali jawab diya — thori der baad Dobara dabao");
-    await sleep(2000); // khaali jawab (hadd reasoning mein lag gayi) — dobara
+    const c = (await r.json()).candidates?.[0];
+    const out = (c?.content?.parts || []).filter((p) => !p.thought).map((p) => p.text || "").join("").trim();
+    if (out && c.finishReason === "STOP") return out;
+    if (++bad > 2) throw new Error("Gemini ne adhoora jawab diya — Dobara dabao (jitna bana wo save hai)");
+    cap *= 2; // jawab beech mein kata: zyada jagah de kar dobara
   }
-  throw new Error("Groq bar bar limit de raha — thori der baad Dobara dabao (jitna bana wo save hai)");
+  throw new Error("Google jawab nahi de raha — thori der baad Dobara dabao (jitna bana wo save hai)");
 }
 
+const secs = (x) => x.split(":").reduce((a, b) => a * 60 + +b, 0);
+// waqt sirf wo rakho jo lecture ke andar ho; [1:00, 2:00] -> [1:00] [2:00]
+const fixStamps = (t, end = Infinity) => t.replace(/\[([\d:,\s–-]+)\]/g, (all, x) => {
+  const a = x.match(/(?:\d{1,2}:)?\d{1,2}:\d{2}/g);
+  return a ? a.filter((y) => secs(y) <= end + 5).map((y) => `[${y}]`).join(" ") : all;
+});
+// "Zaroor, ye rahe aapke notes:" jaisi pehli line hatao
+const noIntro = (t) => t.replace(/^\s*(?:zaroor|ji|theek|ye rahe|yeh rahe|ye raha|here)[^\n]*:\s*\n+/i, "");
 // Har hissa -> CHAPTER + chhota KHULASA + detailed NOTES. Aakhri jod sirf chhote khulason ka
 // (free tier 8K tokens/min mein fit), poore notes waise hi rakhe jate hain — kuch daba nahi.
-async function makeNotes(sid, s, keys) {
+async function makeNotes(sid, s) {
   const parts = [];
   let cur = "";
   for (const l of s.lines.map((x) => lineTxt(x, (h) => `\n## ${h}`))) {
-    if (cur && (cur + l).length > 3200) { parts.push(cur); cur = ""; } // chhote hisse: ek request minute limit mein aaram se aaye
+    if (cur && (cur + l).length > 4500) { parts.push(cur); cur = ""; } // ~4-5 min ka lecture ek hisse mein
     cur += l + "\n";
   }
   if (cur) parts.push(cur);
@@ -501,13 +484,13 @@ async function makeNotes(sid, s, keys) {
   const todo = parts.map((_, i) => i).filter((i) => !res[i]);
   let next = 0;
   await patch(sid, { status: `📝 Notes bana raha… ${done}/${parts.length}` });
-  await Promise.all(Array.from({ length: Math.min(keys.length, 3, todo.length) }, async (_, w) => {
-    try { await work(w); } catch (e) { dead = true; throw e; } // ek fail = baqi bhi ruk jayen (error status na mite)
+  await Promise.all(Array.from({ length: Math.min(3, todo.length) }, async () => {
+    try { await work(); } catch (e) { dead = true; throw e; } // ek fail = baqi bhi ruk jayen (error status na mite)
   }));
-  async function work(w) {
+  async function work() {
     while (next < todo.length && !dead) {
       const i = todo[next++];
-      const out = await chat(keys, w, SYS, MAP + parts[i], sid, 2200, `📝 ${done}/${parts.length} · `);
+      const out = fixStamps(await chat(SYS, MAP + parts[i], sid, 3500, `📝 ${done}/${parts.length} · `));
       res[i] = {
         chapter: ((out.match(/CHAPTER:\s*(.+)/i) || [])[1] || `Hissa ${i + 1}`).replace(/\*/g, "").trim(),
         short: ((out.match(/KHULASA:\s*([\s\S]*?)\n\s*\**NOTES/i) || [])[1] || "").trim(),
@@ -518,21 +501,21 @@ async function makeNotes(sid, s, keys) {
     }
   }
   await patch(sid, { status: "📝 Aakhri khulasa jod raha…" });
-  const top = await chat(keys, 0, SYS,
+  const top = noIntro(await chat(SYS,
     "Ye ek lecture ke hisson ke khulase hain. Do: 1) 5-line khulasa 2) 'Action steps' list.\n\n" +
-    res.map((r, i) => `${i + 1}. ${r.chapter}: ${r.short}`).join("\n"), sid, 1200, "📝 Khulasa · ");
-  const notes = [`# ${s.title}`, top, "## Chapters", res.map((r) => `- ${r.chapter}`).join("\n"),
+    res.map((r, i) => `${i + 1}. ${r.chapter}: ${r.short}`).join("\n"), sid, 1200, "📝 Khulasa · "));
+  const notes = [`# ${s.title}`, fixStamps(top), "## Chapters", res.map((r) => `- ${r.chapter}`).join("\n"),
     ...res.map((r) => `## ${r.chapter}\n${r.notes}`)].join("\n\n");
   await patch(sid, { notes, sections: res, np: null, status: "📝 Notes tayyar ✓" });
 }
 
-// Quiz hisson mein (har ~4000 chars se kuch sawal) — poore notes ek request mein nahi
-async function makeQuiz(sid, s, keys) {
+// Quiz hisson mein (har ~8000 chars se kuch sawal) — poore notes ek request mein nahi
+async function makeQuiz(sid, s) {
   const secs = s.sections && s.sections.length ? s.sections.map((r) => `## ${r.chapter}\n${r.notes}`) : [s.notes];
   const groups = [];
   let cur = "";
   for (const x of secs) {
-    if (cur && (cur + x).length > 4000) { groups.push(cur); cur = ""; }
+    if (cur && (cur + x).length > 8000) { groups.push(cur); cur = ""; }
     cur += x + "\n\n";
   }
   if (cur) groups.push(cur);
@@ -541,11 +524,11 @@ async function makeQuiz(sid, s, keys) {
   const out = s.qp && s.qp.sig === sig ? [...s.qp.out] : []; // limit par ruke the to bane hue hisse rakho
   for (let i = out.length; i < groups.length; i++) {
     await patch(sid, { status: `❓ Quiz bana raha… ${i}/${groups.length}` });
-    out.push(await chat(keys, i, SYS,
+    out.push(await chat(SYS,
       `Ye class ke notes ka hissa hai. Inse padhai/revision ke liye banao:\n` +
       `1) ${nCards} flashcards — har ek 'Q: ...' aur agli line 'A: ...' (chhote, saaf). Table bilkul mat banao.\n` +
       `2) ${nMcq} MCQ — 4 options (a-d), aur aakhir mein 'Jawab:' list\nSirf notes ki baaton se.\n\n${groups[i]}`,
-      sid, 1800, `❓ ${i}/${groups.length} · `));
+      sid, 3000, `❓ ${i}/${groups.length} · `));
     await patch(sid, { qp: { sig, out: [...out] } });
   }
   await patch(sid, { quiz: `# ${s.title} — Quiz\n\n${out.join("\n\n---\n\n")}`, qp: null, status: "❓ Quiz tayyar ✓" });
@@ -611,7 +594,7 @@ function guardFixes(fixes, lines, win, terms, deny) {
   }
   return changed > words * 0.15 ? [] : ok; // had se zyada badla = poori window radd
 }
-async function makeFix(sid, s, keys) {
+async function makeFix(sid, s) {
   const { gloss = {}, words = "" } = await get(["gloss", "words"]);
   const code = s.code || "-", g = gloss[code] || {}, deny = g.deny || {};
   const terms = topTerms(g, { words: s.words || words, title: s.title, lesson: s.lesson }, 60);
@@ -633,7 +616,7 @@ async function makeFix(sid, s, keys) {
     const win = wins[w];
     const ctx = ids.filter((i) => i < win[0]).slice(-2).map((i) => `P| ${lines[i].t}`).join("\n");
     const user = `${head}\n\nContext (read only):\n${ctx || "-"}\n\nLines:\n${win.map((i) => `${i}| ${lines[i].t}`).join("\n")}`;
-    const out = await chat(keys, w, FIX_SYS, user, sid, 900, `🔤 ${w + 1}/${wins.length} · `, true);
+    const out = await chat(FIX_SYS, user, sid, 900, `🔤 ${w + 1}/${wins.length} · `, true);
     for (const f of guardFixes(parseFixes(out), lines, win, terms, deny)) {
       const l = lines[f.id];
       if (!l.o) l.o = l.t;
@@ -658,25 +641,55 @@ const learnFixes = (code, fixes) => fixes.length && mutate(async () => {
   await set({ gloss });
 });
 
-async function llm(sid, kind, keys) {
+// ---- "Poocho": lecture se sawal, poora transcript saath jata hai ----
+const ASK_SYS = `Tum ek class ke lecture ke bare mein student ke sawalon ka jawab dete ho.
+- Sirf wahi batao jo diye gaye lecture mein kaha gaya. Apni taraf se maloomat mat jodo.
+- Lecture mein jawab na ho to saaf likho: "Ye baat is lecture mein nahi mili." Andaza mat lagao.
+- Jawab Roman Urdu mein (sawal English mein ho to English mein). Chhota aur seedha: 1-6 lines, zaroorat ho to bullets.
+- Har ahem baat ke aakhir mein uska waqt lecture se hoobahoo likho, jaise [12:34]. Ek bracket mein ek hi waqt.
+- Transcript automatic hai, lafz ghalat sune ho sakte hain; matlab samjho.`;
+const asking = new Set();
+async function ask(sid, q) {
+  q = (q || "").trim().slice(0, 500);
+  if (!q || asking.has(sid)) return;
+  asking.add(sid);
+  const done = (x) => mutate(async () => {
+    const s = await getS(sid);
+    if (s) await save({ ...s, asking: null, qa: [...(s.qa || []), { q, at: Date.now(), ...x }].slice(-30) });
+  });
+  try {
+    await patch(sid, { asking: { q, at: Date.now() } });
+    const s = await getS(sid), lines = (s && s.lines) || [];
+    if (!lines.length) return await done({ err: "Pehle transcript banao" });
+    const past = (s.qa || []).filter((x) => x.a).slice(-3).map((x) => `Sawal: ${x.q}\nJawab: ${x.a}`).join("\n\n");
+    const a = await chat(ASK_SYS, `LECTURE: ${s.title}\n\n${lines.map((l) => lineTxt(l)).join("\n")}\n\n=====\n${past ? `Pichli baat cheet:\n${past}\n\n` : ""}Student ka sawal: ${q}`, sid, 1500);
+    const end = Math.max(0, ...lines.map((l) => (l && (l.e || l.s)) || 0));
+    const none = /lecture mein nahi mili/i.test(a) && a.length < 80; // mana kiya to saath waqt bekaar hai
+    await done({ a: none ? a.replace(/\s*\[[\d:]+\]/g, "") : end ? fixStamps(a, end) : a });
+  } catch (e) {
+    await done({ err: e.message.replace("Dobara dabao (jitna bana wo save hai)", "dobara poocho") });
+  } finally { asking.delete(sid); }
+}
+
+async function llm(sid, kind) {
   if (running.has(sid)) return;
   running.add(sid);
-  try { await llmJob(sid, kind, keys); } finally { running.delete(sid); }
+  try { await llmJob(sid, kind); } finally { running.delete(sid); }
 }
-async function llmJob(sid, kind, keys) {
+async function llmJob(sid, kind) {
   let s = await getS(sid);
   if (!s || !(s.lines || []).length) return patch(sid, { status: "Pehle transcript banao" });
-  if (s.busy) return; // do dafa click: ek hi job chale (Groq quota double na jale)
+  if (s.busy) return; // do dafa click: ek hi job chale (quota double na jale)
   await setJob(sid, kind);
   await patch(sid, { busy: kind });
   try {
     // pehle lafz theek (notes ko sahi lafz milen); fail ho to bhi notes ban jayen
     if (kind === "fix" || (kind === "notes" && !s.fixed && !s.recording)) {
-      try { await makeFix(sid, s, keys); } catch (e) { if (kind === "fix") throw e; }
+      try { await makeFix(sid, s); } catch (e) { if (kind === "fix") throw e; }
       s = await getS(sid);
     }
-    if (kind === "notes" || (kind === "quiz" && !s.notes)) await makeNotes(sid, s, keys);
-    if (kind === "quiz") await makeQuiz(sid, await getS(sid), keys);
+    if (kind === "notes" || (kind === "quiz" && !s.notes)) await makeNotes(sid, s);
+    if (kind === "quiz") await makeQuiz(sid, await getS(sid));
   } catch (e) {
     await patch(sid, { status: "Error: " + e.message });
   } finally {
@@ -697,7 +710,7 @@ mutate(async () => {
 
 // ---- Install/update: v2 data migrate + meta index + toote "live" saaf ----
 async function migrate() {
-  const o = await get(["lines", "key", "keys", "index", "title", "notes", "meta", "rate", "model", "lang", "v38", "v45"]);
+  const o = await get(["lines", "index", "title", "notes", "meta", "rate", "lang", "v38", "v45"]);
   const up = {};
   if (!o.v45) { // v4.5: default zabaan Roman Urdu (Urdu wale ek dafa Roman par; baad mein Settings se wapas Urdu kar sakte)
     up.v45 = true;
@@ -706,9 +719,7 @@ async function migrate() {
   if (!o.v38) { // v3.8: 2x/Turbo par Urdu ke alfaaz badalte the — purani settings ek dafa behtar default par
     up.v38 = true;
     if (String(o.rate) === "2") up.rate = "1.5";
-    if (o.model === "whisper-large-v3-turbo" && (!o.lang || /^(ur|ur-roman|hi|auto)$/.test(o.lang))) up.model = "whisper-large-v3";
   }
-  if (o.key && !o.keys) up.keys = o.key;
   let index = o.index || [];
   if (Array.isArray(o.lines) && o.lines.length) {
     const sid = "v2" + Date.now().toString(36);
@@ -725,25 +736,24 @@ async function migrate() {
     up.meta = meta;
   }
   await set(up);
-  await chrome.storage.local.remove(["lines", "recording", "tabId", "status", "notes", "notesBusy", "title", "key"]);
+  await chrome.storage.local.remove(["lines", "recording", "tabId", "status", "notes", "notesBusy", "title", "key", "keys", "model", "parallel"]); // Groq v5.0 mein hata diya
 }
 chrome.runtime.onInstalled.addListener(() => { mutate(migrate); cleanStale("Extension reload hui — jitna bana wo save hai"); });
 chrome.runtime.onStartup.addListener(() => cleanStale("Browser band hua — jitna bana wo save hai"));
 
-// ---- Fail hisse khud dobara (internet / Groq limit wapas aane par) — student ko yaad na rakhna pare ----
-const RETRY_DEF = { model: "whisper-large-v3", lang: "ur-roman", words: "" };
+// ---- Fail hisse khud dobara (internet / Gemini limit wapas aane par) — student ko yaad na rakhna pare ----
+const RETRY_DEF = { lang: "ur-roman", words: "" };
 chrome.alarms.get("pending").then((a) => a || chrome.alarms.create("pending", { periodInMinutes: 15 }));
 chrome.alarms.onAlarm.addListener(async ({ name }) => {
   if (name !== "pending" || !navigator.onLine) return;
-  const c = await get(["meta", "keys", "parallel", "model", "lang", "words", "live"]);
-  const keys = parseKeysText(c.keys);
+  const c = await get(["meta", "lang", "words", "live", "gem"]);
   const sids = Object.values(c.meta || {}).filter((x) => x && x.failed > 0 && !x.recording).map((x) => x.sid);
-  if (!keys.length || !sids.length) return;
+  if (!c.gem || !sids.length) return;
   await ensureOffscreen();
   for (const sid of sids) {
     await patch(sid, { status: "Fail hisse khud dobara bhej raha…" });
-    chrome.runtime.sendMessage({ target: "offscreen", cmd: "retry", sid, keys, parallel: +c.parallel || 2,
-      o: { model: c.model || RETRY_DEF.model, lang: c.lang || RETRY_DEF.lang, words: c.words ?? RETRY_DEF.words } }).catch(() => {});
+    chrome.runtime.sendMessage({ target: "offscreen", cmd: "retry", sid, gem: c.gem,
+      o: { lang: c.lang || RETRY_DEF.lang, words: c.words ?? RETRY_DEF.words } }).catch(() => {});
   }
 });
 
@@ -876,7 +886,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         break;
       case "retry":
         await ensureOffscreen();
-        await chrome.runtime.sendMessage({ target: "offscreen", cmd: "retry", sid: msg.sid, keys: msg.keys, parallel: msg.parallel, o: msg.o });
+        await chrome.runtime.sendMessage({ target: "offscreen", cmd: "retry", sid: msg.sid, gem: msg.gem, o: msg.o });
         await patch(msg.sid, { status: "Fail hisse dobara bhej raha…" });
         break;
       case "retried":
@@ -909,7 +919,10 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         await save({ ...s, fixed: false });
       }); break;
       case "llm":
-        keepAlive(() => llm(msg.sid, msg.kind, msg.keys));
+        keepAlive(() => llm(msg.sid, msg.kind));
+        break;
+      case "ask":
+        keepAlive(() => ask(msg.sid, msg.q));
         break;
       case "delete":
         await del(msg.sid);
